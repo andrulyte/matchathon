@@ -1,7 +1,7 @@
 {
   "participants": [
     {
-      "id": "p-1",
+      "id": "gst-a1",
       "name": "Tove Ek",
       "email": "tove@example.com",
       "background": "",
@@ -19,7 +19,7 @@
       "order": 1
     },
     {
-      "id": "p-2",
+      "id": "gst-a2",
       "name": "Rami Saad",
       "email": "rami@example.com",
       "background": "",
@@ -35,27 +35,10 @@
       "preferredTeammates": [],
       "confirmed": true,
       "order": 2
-    },
-    {
-      "id": "p-3",
-      "name": "Ines Moll",
-      "email": "ines@example.com",
-      "background": "",
-      "primarySkills": [
-        "Designer"
-      ],
-      "secondarySkills": [],
-      "experience": "intermediate",
-      "preferredRole": "",
-      "projectPreferences": [],
-      "hackathons": 0,
-      "learningGoals": "",
-      "preferredTeammates": [],
-      "confirmed": false,
-      "order": 3
     }
   ],
   "errors": [
+    "Row 4: Ines Moll is awaiting approval, skipped.",
     "Row 5: Bo Falk was declined, skipped."
   ]
 }
