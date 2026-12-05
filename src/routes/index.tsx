@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   AlertTriangle,
   CalendarCheck,
@@ -18,38 +18,23 @@ import {
   X,
 } from "lucide-react";
 import {
-  CSV_TEMPLATE,
   REQUIREMENT_PRESETS,
   ROLES,
-  classifyRoles,
-  evaluateTeams,
-  formTeams,
-  parseParticipantsCsv,
-  participantsToCsv,
-  planStats,
-  reoptimiseTeams,
-  selectParticipants,
-  teamsToCsv,
-  unmetMandatory,
+  type Attendance,
   type Challenge,
   type EventConfig,
+  type EventDayResponse,
   type MatchResult,
   type Participant,
-  type ReoptimiseResult,
+  type PlanResponse,
+  type ReoptimiseResponse,
+  type SkillShortage,
   type Requirement,
   type Team,
-} from "@/lib/matching";
-import {
-  attendanceIssues,
-  attendanceToCsv,
-  parseAttendanceCsv,
-  simulateEventDay,
-  skillShortages,
-  type Attendance,
-} from "@/lib/attendance";
-import { buildSkillNetwork } from "@/lib/network";
+} from "@/lib/types";
+import { CSV_TEMPLATE, attendanceToCsv, participantsToCsv, teamsToCsv } from "@/lib/csv-export";
 import { DEMO_CONFIG, DEMO_PARTICIPANTS } from "@/lib/demo-data";
-import { n8nImportUrl, processCsvWithN8n } from "@/lib/n8n";
+import { engineClient, n8nEngineUrl } from "@/lib/n8n";
 import { TeamCard } from "@/components/matchathon/TeamCard";
 import { CoverageMatrix } from "@/components/matchathon/CoverageMatrix";
 import { SkillNetwork, type NetworkMode } from "@/components/matchathon/SkillNetwork";
@@ -80,11 +65,30 @@ export const Route = createFileRoute("/")({
 
 type Tab = "setup" | "participants" | "network" | "teams" | "eventday";
 
-interface Proposal {
+interface Proposal extends ReoptimiseResponse {
   from: Team[];
-  before: Team[];
-  result: ReoptimiseResult;
 }
+
+/** Shown until n8n has answered the first time. */
+const EMPTY: PlanResponse = {
+  roles: {},
+  selection: { accepted: [], waitlist: [], reasons: {} },
+  plan: { teams: [], unassigned: [], warnings: [], infeasible: [] },
+  stats: {
+    teams: 0,
+    viable: 0,
+    incomplete: 0,
+    mandatoryMet: 0,
+    mandatoryTotal: 0,
+    preferredMet: 0,
+    preferredTotal: 0,
+    assigned: 0,
+  },
+  configIssues: [],
+  network: { nodes: [], edges: [], communities: [], width: 1000, height: 680 },
+};
+
+const errorText = (e: unknown) => (e instanceof Error ? e.message : "n8n did not answer.");
 
 function download(filename: string, text: string) {
   const url = URL.createObjectURL(new Blob([text], { type: "text/csv" }));
@@ -110,21 +114,61 @@ function Index() {
   const [threshold, setThreshold] = useState(0.25);
   const [search, setSearch] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const n8nUrl = n8nImportUrl();
+  const [planRes, setPlanRes] = useState<PlanResponse | null>(null);
+  const [dayRes, setDayRes] = useState<EventDayResponse | null>(null);
+  const [planning, setPlanning] = useState(false);
+  const [working, setWorking] = useState<string | null>(null);
+  const [engineError, setEngineError] = useState<string | null>(null);
+  const engineUrl = n8nEngineUrl();
+  const engine = useMemo(() => (engineUrl ? engineClient(engineUrl) : null), [engineUrl]);
 
-  const selection = useMemo(
-    () => selectParticipants(participants, config.capacity, overrides),
-    [participants, config.capacity, overrides],
-  );
+  // Every calculation runs in n8n. Recalculate when the inputs change; typing is debounced.
+  const firstPlan = useRef(true);
+  useEffect(() => {
+    if (!engine) return;
+    let live = true;
+    setPlanning(true);
+    const t = setTimeout(
+      () => {
+        engine
+          .call("plan", { config, participants, overrides })
+          .then((r) => {
+            if (!live) return;
+            setPlanRes(r);
+            setEngineError(null);
+          })
+          .catch((e: unknown) => live && setEngineError(errorText(e)))
+          .finally(() => live && setPlanning(false));
+      },
+      firstPlan.current ? 0 : 500,
+    );
+    firstPlan.current = false;
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [engine, config, participants, overrides]);
+
+  const { selection, plan, network, roles } = planRes ?? EMPTY;
+  const roleOf = (id: string) => roles[id] ?? [];
   const waitlisted = useMemo(() => selection.waitlist.map((w) => w.participant), [selection]);
-  const plan = useMemo(
-    () => formTeams(selection.accepted, config, waitlisted),
-    [selection.accepted, config, waitlisted],
-  );
   // An accepted reoptimisation only applies to the plan it was based on.
   const teams = approved?.basedOn === plan ? approved.teams : plan.teams;
   const teamColor = useMemo(() => new Map(plan.teams.map((t, i) => [t.id, i])), [plan]);
-  const network = useMemo(() => buildSkillNetwork(participants), [participants]);
+
+  // On event day, n8n checks the teams against attendance.
+  useEffect(() => {
+    setDayRes(null);
+    if (!engine || !attendance || !planRes) return;
+    let live = true;
+    engine
+      .call("event-day", { teams, accepted: selection.accepted, attendance, config })
+      .then((r) => live && setDayRes(r))
+      .catch((e: unknown) => live && setEngineError(errorText(e)));
+    return () => {
+      live = false;
+    };
+  }, [engine, teams, selection.accepted, attendance, config, planRes]);
 
   const presentIds = useMemo(
     () =>
@@ -133,15 +177,9 @@ function Index() {
         : null,
     [attendance],
   );
-  const issues = useMemo(
-    () => (attendance ? attendanceIssues(teams, attendance, config) : []),
-    [teams, attendance, config],
-  );
-  const shortages = useMemo(
-    () => (attendance ? skillShortages(teams, selection.accepted, attendance, config) : []),
-    [teams, selection.accepted, attendance, config],
-  );
-  const stats = planStats(presentIds ? evaluateTeams(teams, config, presentIds) : teams);
+  const issues = dayRes?.issues ?? [];
+  const shortages = dayRes?.shortages ?? [];
+  const stats = (attendance ? dayRes?.stats : planRes?.stats) ?? EMPTY.stats;
   const acceptedCheckedIn = presentIds
     ? selection.accepted.filter((p) => presentIds.has(p.id)).length
     : 0;
@@ -152,10 +190,25 @@ function Index() {
   const roleCounts = useMemo(() => {
     const m = new Map<string, number>();
     for (const p of selection.accepted)
-      for (const r of classifyRoles(p)) m.set(r, (m.get(r) ?? 0) + 1);
+      for (const r of roles[p.id] ?? []) m.set(r, (m.get(r) ?? 0) + 1);
     return ROLES.map((r) => ({ role: r, count: m.get(r) ?? 0 }));
-  }, [selection.accepted]);
+  }, [selection.accepted, roles]);
   const maxRole = Math.max(1, ...roleCounts.map((r) => r.count));
+
+  /** Runs one n8n call with a progress message; errors show in the status bar. */
+  async function run<T>(label: string, task: () => Promise<T>): Promise<T | null> {
+    setWorking(label);
+    try {
+      const r = await task();
+      setEngineError(null);
+      return r;
+    } catch (e) {
+      setEngineError(errorText(e));
+      return null;
+    } finally {
+      setWorking(null);
+    }
+  }
 
   function resetEventDay() {
     setAttendance(null);
@@ -172,44 +225,44 @@ function Index() {
     resetEventDay();
   }
 
-  function applyImport(ps: Participant[], errors: string[]) {
-    if (!ps.length) {
-      setUploadMsg(errors[0] ?? "No participants found.");
-      return;
-    }
-    setParticipants(ps);
-    setOverrides({});
-    resetEventDay();
-    setUploadMsg(
-      `Loaded ${ps.length} participants${errors.length ? `, ${errors.length} row(s) skipped` : ""}.`,
-    );
-  }
-
   async function onUpload(file: File) {
+    if (!engine) return;
     if (!/\.csv$/i.test(file.name)) {
       setUploadMsg("Please upload a .csv file. In Excel, use File → Save As → CSV.");
       return;
     }
     const text = await file.text();
-    if (!n8nUrl) {
-      const { participants: ps, errors } = parseParticipantsCsv(text);
-      applyImport(ps, errors);
-      return;
-    }
     setImporting(true);
     setUploadMsg("Processing in n8n…");
     try {
-      const r = await processCsvWithN8n(n8nUrl, text, file.name);
-      applyImport(r.participants, r.errors);
+      const { participants: ps, errors } = await engine.call("participants", {
+        csv: text,
+        filename: file.name,
+      });
+      if (!ps.length) {
+        setUploadMsg(errors[0] ?? "No participants found.");
+        return;
+      }
+      setParticipants(ps);
+      setOverrides({});
+      resetEventDay();
+      setUploadMsg(
+        `Loaded ${ps.length} participants${errors.length ? `, ${errors.length} row(s) skipped` : ""}.`,
+      );
     } catch (e) {
-      setUploadMsg(e instanceof Error ? e.message : "Could not process the file in n8n.");
+      setUploadMsg(errorText(e));
     } finally {
       setImporting(false);
     }
   }
 
   async function onAttendanceUpload(file: File) {
-    const r = parseAttendanceCsv(await file.text(), participants);
+    if (!engine) return;
+    const csv = await file.text();
+    const r = await run("Reading attendance in n8n…", () =>
+      engine.call("attendance", { csv, participants }),
+    );
+    if (!r) return;
     if (r.errors.length) {
       setAttendanceMsg(r.errors[0]!);
       return;
@@ -223,8 +276,18 @@ function Index() {
     setAttendanceMsg(parts.join(" "));
   }
 
-  function simulate() {
-    setAttendance(simulateEventDay(plan.teams, selection.accepted, config.date));
+  const simulated = () =>
+    engine!.call("simulate", {
+      teams: plan.teams,
+      accepted: selection.accepted,
+      date: config.date,
+    });
+
+  async function simulate() {
+    if (!engine) return;
+    const r = await run("Simulating event day in n8n…", simulated);
+    if (!r) return;
+    setAttendance(r.attendance);
     setAttendanceMsg(
       "Simulated event day: some accepted participants did not show up, two cancelled.",
     );
@@ -232,14 +295,26 @@ function Index() {
     setProposal(null);
   }
 
-  function reoptimise() {
-    if (!presentIds) return;
-    const present = selection.accepted.filter((p) => presentIds.has(p.id));
-    setProposal({
-      from: teams,
-      before: evaluateTeams(teams, config, presentIds),
-      result: reoptimiseTeams(teams, present, config, { waitlist: waitlisted }),
-    });
+  async function downloadSampleAttendance() {
+    if (!engine) return;
+    const r = await run("Simulating event day in n8n…", simulated);
+    if (r)
+      download("matchathon-demo-attendance.csv", attendanceToCsv(selection.accepted, r.attendance));
+  }
+
+  async function reoptimise() {
+    if (!engine || !attendance) return;
+    const from = teams;
+    const r = await run("Reoptimising in n8n…", () =>
+      engine.call("reoptimise", {
+        teams: from,
+        accepted: selection.accepted,
+        waitlist: waitlisted,
+        attendance,
+        config,
+      }),
+    );
+    if (r) setProposal({ ...r, from });
   }
 
   const updChallenge = (i: number, patch: Partial<Challenge>) =>
@@ -294,661 +369,721 @@ function Index() {
         <div className="border-t border-border bg-muted/60 text-xs text-muted-foreground">
           <div className="mx-auto max-w-7xl px-6 py-1.5">
             <strong className="text-foreground">Local demo.</strong> Everything runs in this browser
-            tab and is lost on reload. Not connected yet: database, login, Luma. CSV processing:{" "}
-            {n8nUrl ? "n8n (connected)" : "in the browser (n8n not configured)"}.
+            tab and is lost on reload. Not connected yet: database, login, Luma.{" "}
+            <EngineStatus
+              url={engineUrl}
+              busy={working ?? (planning ? "Calculating in n8n…" : null)}
+              error={engineError}
+            />
           </div>
         </div>
       </header>
 
       <main className="mx-auto max-w-7xl px-6 py-8">
-        <section className="mb-8">
-          <h1 className="text-3xl font-bold md:text-4xl">{config.eventName}</h1>
-          <p className="text-muted-foreground">
-            {config.date} · venue capacity {config.capacity} · teams of {config.minSize}–
-            {config.maxSize}
-          </p>
-          <div className="mt-5 grid grid-cols-2 gap-3 md:grid-cols-4 lg:grid-cols-7">
-            <Stat label="Registered" value={participants.length} />
-            <Stat label="Accepted" value={selection.accepted.length} />
-            <Stat label="Waitlisted" value={selection.waitlist.length} />
-            <Stat label="Checked in" value={attendance ? acceptedCheckedIn : "–"} />
-            <Stat label="Cancelled" value={attendance ? cancelled : "–"} />
-            <Stat label="Teams" value={stats.teams} />
-            <Stat label="Valid teams" value={`${stats.viable}/${stats.teams}`} highlight />
-          </div>
-          {plan.infeasible.length > 0 && !attendance && <Infeasible items={plan.infeasible} />}
-          {plan.warnings.length > 0 && (
-            <div className="mt-4 rounded-xl border border-warning/50 bg-warning/10 p-3 text-sm">
-              {plan.warnings.map((w) => (
-                <div key={w}>⚠ {w}</div>
-              ))}
-            </div>
-          )}
-        </section>
-
-        {tab === "setup" && (
-          <div className="grid gap-6 lg:grid-cols-[1.4fr_1fr]">
-            <Panel title="Event details">
-              <div className="grid gap-4 sm:grid-cols-2">
-                <Field label="Event name">
-                  <input
-                    className={inputCls}
-                    value={config.eventName}
-                    onChange={(e) => setConfig({ ...config, eventName: e.target.value })}
-                  />
-                </Field>
-                <Field label="Date">
-                  <input
-                    type="date"
-                    className={inputCls}
-                    value={config.date}
-                    onChange={(e) => setConfig({ ...config, date: e.target.value })}
-                  />
-                </Field>
-                <Field label="Venue capacity (participants)">
-                  <input
-                    type="number"
-                    className={inputCls}
-                    value={config.capacity}
-                    onChange={(e) => num("capacity")(e.target.value)}
-                  />
-                </Field>
-                <div className="grid grid-cols-2 gap-3">
-                  <Field label="Min team size">
-                    <input
-                      type="number"
-                      className={inputCls}
-                      value={config.minSize}
-                      onChange={(e) => num("minSize")(e.target.value)}
-                    />
-                  </Field>
-                  <Field label="Max team size">
-                    <input
-                      type="number"
-                      className={inputCls}
-                      value={config.maxSize}
-                      onChange={(e) => num("maxSize")(e.target.value)}
-                    />
-                  </Field>
-                </div>
-              </div>
-
-              <h3 className="mt-6 mb-2 font-semibold">Challenges</h3>
-              <div className="space-y-3">
-                {config.challenges.map((c, i) => (
-                  <ChallengeCard
-                    key={i}
-                    challenge={c}
-                    onChange={(patch) => updChallenge(i, patch)}
-                    onRemove={() =>
-                      setConfig({
-                        ...config,
-                        challenges: config.challenges.filter((_, j) => j !== i),
-                      })
-                    }
-                  />
-                ))}
-                <button
-                  className="inline-flex items-center gap-1 text-sm font-medium text-primary"
-                  onClick={() =>
-                    setConfig({
-                      ...config,
-                      challenges: [
-                        ...config.challenges,
-                        {
-                          name: "New challenge",
-                          maxTeams: 2,
-                          description: "",
-                          requirements: [{ ...REQUIREMENT_PRESETS[0]!, min: 1, mandatory: true }],
-                        },
-                      ],
-                    })
-                  }
-                >
-                  <Plus className="h-4 w-4" /> Add challenge
-                </button>
-              </div>
-            </Panel>
-
-            <Panel title="Skill mix of accepted participants">
-              <ul className="space-y-2">
-                {roleCounts.map((r) => (
-                  <li
-                    key={r.role}
-                    className="grid grid-cols-[9rem_minmax(0,1fr)_2rem] items-center gap-3 text-sm"
-                  >
-                    <span className="truncate text-muted-foreground">{r.role}</span>
-                    <div className="h-2 rounded-full bg-muted">
-                      <div
-                        className="h-full rounded-full bg-primary"
-                        style={{ width: `${(r.count / maxRole) * 100}%` }}
-                      />
-                    </div>
-                    <span className="text-right font-medium">{r.count}</span>
-                  </li>
-                ))}
-              </ul>
-              <p className="mt-4 text-xs text-muted-foreground">
-                People with several skills count in each matching role. Roles are classified from
-                background and skills with keyword rules.
+        {!engine ? (
+          <ConnectN8n />
+        ) : (
+          <>
+            <section className="mb-8">
+              <h1 className="text-3xl font-bold md:text-4xl">{config.eventName}</h1>
+              <p className="text-muted-foreground">
+                {config.date} · venue capacity {config.capacity} · teams of {config.minSize}–
+                {config.maxSize}
               </p>
-              <div className="mt-6 grid gap-2">
-                <button onClick={() => setTab("network")} className={btnPrimary}>
-                  <Network className="h-4 w-4" /> Explore the skill network
-                </button>
-                <button onClick={() => setTab("teams")} className={btnGhost}>
-                  <Users className="h-4 w-4" /> See generated teams
-                </button>
+              <div className="mt-5 grid grid-cols-2 gap-3 md:grid-cols-4 lg:grid-cols-7">
+                <Stat label="Registered" value={participants.length} />
+                <Stat label="Accepted" value={selection.accepted.length} />
+                <Stat label="Waitlisted" value={selection.waitlist.length} />
+                <Stat label="Checked in" value={attendance ? acceptedCheckedIn : "–"} />
+                <Stat label="Cancelled" value={attendance ? cancelled : "–"} />
+                <Stat label="Teams" value={stats.teams} />
+                <Stat label="Valid teams" value={`${stats.viable}/${stats.teams}`} highlight />
               </div>
-            </Panel>
-          </div>
-        )}
-
-        {tab === "participants" && (
-          <Panel
-            title="Participants"
-            action={
-              <div className="flex flex-wrap gap-2">
-                <button onClick={loadDemo} className={btnGhost}>
-                  <RotateCcw className="h-4 w-4" /> Load demo event
-                </button>
-                <button
-                  onClick={() =>
-                    download(
-                      "matchathon-demo-registrations.csv",
-                      participantsToCsv(DEMO_PARTICIPANTS),
-                    )
-                  }
-                  className={btnGhost}
-                >
-                  <Download className="h-4 w-4" /> Sample registrations
-                </button>
-                <button
-                  onClick={() => download("matchathon-template.csv", CSV_TEMPLATE)}
-                  className={btnGhost}
-                >
-                  <Download className="h-4 w-4" /> CSV template
-                </button>
-                <label className={`${btnPrimary} cursor-pointer`}>
-                  <Upload className="h-4 w-4" />{" "}
-                  {importing ? "Processing…" : "Upload registrations"}
-                  <input
-                    type="file"
-                    accept=".csv"
-                    disabled={importing}
-                    className="sr-only"
-                    onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      e.target.value = "";
-                      if (f) void onUpload(f);
-                    }}
-                  />
-                </label>
-              </div>
-            }
-          >
-            {uploadMsg && (
-              <p className="mb-3 rounded-lg bg-accent px-3 py-2 text-sm text-accent-foreground">
-                {uploadMsg}
-              </p>
-            )}
-            <p className="mb-3 text-xs text-muted-foreground">
-              Works with the template above or a Luma guest export. Selection order: organiser
-              overrides, then confirmed attendance, then registration order.
-            </p>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="text-xs tracking-wide text-muted-foreground uppercase">
-                  <tr className="border-b border-border">
-                    <th className="py-2 pr-3">#</th>
-                    <th className="py-2 pr-3">Name</th>
-                    <th className="py-2 pr-3">Roles</th>
-                    <th className="py-2 pr-3">Level</th>
-                    <th className="py-2 pr-3">Status</th>
-                    <th className="py-2">Override</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {participants.map((p) => {
-                    const accepted = selection.accepted.some((a) => a.id === p.id);
-                    return (
-                      <tr key={p.id} className="border-b border-border/60 align-top">
-                        <td className="py-2 pr-3 text-muted-foreground">{p.order}</td>
-                        <td className="py-2 pr-3">
-                          <div className="font-medium">{p.name}</div>
-                          <div className="text-xs text-muted-foreground">{p.background}</div>
-                        </td>
-                        <td className="py-2 pr-3 text-xs">{classifyRoles(p).join(", ")}</td>
-                        <td className="py-2 pr-3 capitalize">{p.experience}</td>
-                        <td className="py-2 pr-3">
-                          <span
-                            className={`rounded-full px-2 py-0.5 text-xs font-medium ${accepted ? "bg-highlight text-highlight-foreground" : "bg-muted text-muted-foreground"}`}
-                          >
-                            {accepted ? "Accepted" : "Waitlist"}
-                          </span>
-                          <div className="mt-1 max-w-56 text-xs text-muted-foreground">
-                            {selection.reasons[p.id]}
-                          </div>
-                        </td>
-                        <td className="py-2">
-                          <select
-                            aria-label={`Override for ${p.name}`}
-                            className={`${inputCls} py-1`}
-                            value={overrides[p.id] ?? "auto"}
-                            onChange={(e) => {
-                              const v = e.target.value;
-                              setOverrides((o) => {
-                                const next = { ...o };
-                                if (v === "accept" || v === "waitlist") next[p.id] = v;
-                                else delete next[p.id];
-                                return next;
-                              });
-                            }}
-                          >
-                            <option value="auto">Automatic</option>
-                            <option value="accept">Always accept</option>
-                            <option value="waitlist">Waitlist</option>
-                          </select>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </Panel>
-        )}
-
-        {tab === "network" && (
-          <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_20rem]">
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-center gap-3">
-                <div className="flex rounded-lg bg-muted p-1 text-sm">
-                  {(
-                    [
-                      ["communities", "Skill communities"],
-                      ["teams", "Assigned teams"],
-                      ["attendance", "Live attendance"],
-                    ] as const
-                  ).map(([k, label]) => (
-                    <button
-                      key={k}
-                      onClick={() => setMode(k)}
-                      className={`rounded-md px-3 py-1 font-medium ${mode === k ? "bg-card shadow-sm" : "text-muted-foreground"}`}
-                    >
-                      {label}
-                    </button>
+              {plan.infeasible.length > 0 && !attendance && <Infeasible items={plan.infeasible} />}
+              {plan.warnings.length > 0 && (
+                <div className="mt-4 rounded-xl border border-warning/50 bg-warning/10 p-3 text-sm">
+                  {plan.warnings.map((w) => (
+                    <div key={w}>⚠ {w}</div>
                   ))}
                 </div>
-                <label className="flex items-center gap-2 text-sm text-muted-foreground">
-                  Min. similarity
-                  <input
-                    type="range"
-                    min={0.1}
-                    max={0.8}
-                    step={0.05}
-                    value={threshold}
-                    onChange={(e) => setThreshold(Number(e.target.value))}
-                  />
-                  <span className="w-8 text-foreground tabular-nums">{threshold.toFixed(2)}</span>
-                </label>
-                <input
-                  className={`${inputCls} max-w-56`}
-                  placeholder="Search name, role or skill"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                />
-              </div>
-              <SkillNetwork
-                network={network}
-                mode={mode}
-                teams={teams}
-                teamColor={teamColor}
-                attendance={attendance}
-                threshold={threshold}
-                search={search}
-                selectedId={selectedId}
-                onSelect={setSelectedId}
-              />
-              <p className="text-xs text-muted-foreground">
-                Each dot is a registered participant. Lines join people with similar skills (Jaccard
-                similarity of roles and reported skills); thicker means more similar. Colours are
-                skill communities found with the Louvain method. Teams deliberately mix communities.
-                Scroll to zoom, drag to pan or move people, click for details.
-              </p>
-            </div>
-            <aside className="space-y-4">
-              {selected ? (
-                <Panel title={selected.name}>
-                  <dl className="space-y-2 text-sm">
-                    <Info label="Background">{selected.background || "–"}</Info>
-                    <Info label="Skills">
-                      {[...selected.primarySkills, ...selected.secondarySkills].join(", ") || "–"}
-                    </Info>
-                    <Info label="Roles">{classifyRoles(selected).join(", ")}</Info>
-                    <Info label="Experience">{selected.experience}</Info>
-                    <Info label="Preferred challenges">
-                      {selected.projectPreferences.join(", ") || "–"}
-                    </Info>
-                    <Info label="Team">
-                      {selectedTeam ? `${selectedTeam.name} · ${selectedTeam.challenge}` : "–"}
-                    </Info>
-                    <Info label="Attendance">
-                      {!attendance
-                        ? "Event day not started"
-                        : attendance[selected.id]?.status === "checked_in"
-                          ? "Checked in"
-                          : attendance[selected.id]?.status === "cancelled"
-                            ? "Cancelled"
-                            : "Not checked in"}
-                    </Info>
-                  </dl>
-                  <button className={`${btnGhost} mt-4 w-full`} onClick={() => setSelectedId(null)}>
-                    Close
-                  </button>
-                </Panel>
-              ) : (
-                <Panel title="Skill communities">
-                  <ul className="space-y-1.5 text-sm">
-                    {network.communities.map((c) => (
-                      <li key={c.id} className="flex items-center gap-2">
-                        <span
-                          className="h-2.5 w-2.5 rounded-full"
-                          style={{ background: colorAt(c.id) }}
+              )}
+            </section>
+
+            {tab === "setup" && (
+              <div className="grid gap-6 lg:grid-cols-[1.4fr_1fr]">
+                <Panel title="Event details">
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <Field label="Event name">
+                      <input
+                        className={inputCls}
+                        value={config.eventName}
+                        onChange={(e) => setConfig({ ...config, eventName: e.target.value })}
+                      />
+                    </Field>
+                    <Field label="Date">
+                      <input
+                        type="date"
+                        className={inputCls}
+                        value={config.date}
+                        onChange={(e) => setConfig({ ...config, date: e.target.value })}
+                      />
+                    </Field>
+                    <Field label="Venue capacity (participants)">
+                      <input
+                        type="number"
+                        className={inputCls}
+                        value={config.capacity}
+                        onChange={(e) => num("capacity")(e.target.value)}
+                      />
+                    </Field>
+                    <div className="grid grid-cols-2 gap-3">
+                      <Field label="Min team size">
+                        <input
+                          type="number"
+                          className={inputCls}
+                          value={config.minSize}
+                          onChange={(e) => num("minSize")(e.target.value)}
                         />
-                        <span className="flex-1">{c.label}</span>
-                        <span className="text-muted-foreground">{c.size}</span>
+                      </Field>
+                      <Field label="Max team size">
+                        <input
+                          type="number"
+                          className={inputCls}
+                          value={config.maxSize}
+                          onChange={(e) => num("maxSize")(e.target.value)}
+                        />
+                      </Field>
+                    </div>
+                  </div>
+
+                  <h3 className="mt-6 mb-2 font-semibold">Challenges</h3>
+                  <div className="space-y-3">
+                    {config.challenges.map((c, i) => (
+                      <ChallengeCard
+                        key={i}
+                        challenge={c}
+                        onChange={(patch) => updChallenge(i, patch)}
+                        onRemove={() =>
+                          setConfig({
+                            ...config,
+                            challenges: config.challenges.filter((_, j) => j !== i),
+                          })
+                        }
+                      />
+                    ))}
+                    <button
+                      className="inline-flex items-center gap-1 text-sm font-medium text-primary"
+                      onClick={() =>
+                        setConfig({
+                          ...config,
+                          challenges: [
+                            ...config.challenges,
+                            {
+                              name: "New challenge",
+                              maxTeams: 2,
+                              description: "",
+                              requirements: [
+                                { ...REQUIREMENT_PRESETS[0]!, min: 1, mandatory: true },
+                              ],
+                            },
+                          ],
+                        })
+                      }
+                    >
+                      <Plus className="h-4 w-4" /> Add challenge
+                    </button>
+                  </div>
+                </Panel>
+
+                <Panel title="Skill mix of accepted participants">
+                  <ul className="space-y-2">
+                    {roleCounts.map((r) => (
+                      <li
+                        key={r.role}
+                        className="grid grid-cols-[9rem_minmax(0,1fr)_2rem] items-center gap-3 text-sm"
+                      >
+                        <span className="truncate text-muted-foreground">{r.role}</span>
+                        <div className="h-2 rounded-full bg-muted">
+                          <div
+                            className="h-full rounded-full bg-primary"
+                            style={{ width: `${(r.count / maxRole) * 100}%` }}
+                          />
+                        </div>
+                        <span className="text-right font-medium">{r.count}</span>
                       </li>
                     ))}
                   </ul>
-                  <p className="mt-3 text-xs text-muted-foreground">
-                    Named after each community's most common role. Click a person in the network for
-                    details.
+                  <p className="mt-4 text-xs text-muted-foreground">
+                    People with several skills count in each matching role. Roles are classified
+                    from background and skills with keyword rules.
                   </p>
-                </Panel>
-              )}
-              {attendance ? (
-                <ShortagePanel shortages={shortages} />
-              ) : (
-                mode === "attendance" && (
-                  <Panel title="Live attendance">
-                    <p className="text-sm text-muted-foreground">No attendance yet.</p>
-                    <button
-                      className={`${btnPrimary} mt-3 w-full`}
-                      onClick={() => setTab("eventday")}
-                    >
-                      <CalendarCheck className="h-4 w-4" /> Go to event day
+                  <div className="mt-6 grid gap-2">
+                    <button onClick={() => setTab("network")} className={btnPrimary}>
+                      <Network className="h-4 w-4" /> Explore the skill network
                     </button>
-                  </Panel>
-                )
-              )}
-            </aside>
-          </div>
-        )}
+                    <button onClick={() => setTab("teams")} className={btnGhost}>
+                      <Users className="h-4 w-4" /> See generated teams
+                    </button>
+                  </div>
+                </Panel>
+              </div>
+            )}
 
-        {tab === "teams" && (
-          <div className="space-y-6">
-            <div className="flex flex-wrap items-center gap-2">
-              <p className="mr-auto text-sm text-muted-foreground">
-                {approved?.basedOn === plan
-                  ? "Showing the reoptimised teams you accepted on event day."
-                  : "Teams are calculated from the accepted participants and each challenge's requirements."}
-              </p>
-              <button
-                onClick={() => download("matchathon-teams.csv", teamsToCsv(teams))}
-                className={btnGhost}
+            {tab === "participants" && (
+              <Panel
+                title="Participants"
+                action={
+                  <div className="flex flex-wrap gap-2">
+                    <button onClick={loadDemo} className={btnGhost}>
+                      <RotateCcw className="h-4 w-4" /> Load demo event
+                    </button>
+                    <button
+                      onClick={() =>
+                        download(
+                          "matchathon-demo-registrations.csv",
+                          participantsToCsv(DEMO_PARTICIPANTS),
+                        )
+                      }
+                      className={btnGhost}
+                    >
+                      <Download className="h-4 w-4" /> Sample registrations
+                    </button>
+                    <button
+                      onClick={() => download("matchathon-template.csv", CSV_TEMPLATE)}
+                      className={btnGhost}
+                    >
+                      <Download className="h-4 w-4" /> CSV template
+                    </button>
+                    <label className={`${btnPrimary} cursor-pointer`}>
+                      <Upload className="h-4 w-4" />{" "}
+                      {importing ? "Processing…" : "Upload registrations"}
+                      <input
+                        type="file"
+                        accept=".csv"
+                        disabled={importing}
+                        className="sr-only"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          e.target.value = "";
+                          if (f) void onUpload(f);
+                        }}
+                      />
+                    </label>
+                  </div>
+                }
               >
-                <FileDown className="h-4 w-4" /> Export teams (CSV)
-              </button>
-            </div>
-            <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
-              {teams.map((t) => (
-                <TeamCard
-                  key={t.id}
-                  team={t}
-                  colorIndex={teamColor.get(t.id) ?? 0}
-                  attendance={attendance}
-                />
-              ))}
-            </div>
-            <Panel title="Skill coverage matrix">
-              <CoverageMatrix teams={teams} />
-            </Panel>
-            {plan.unassigned.length > 0 && (
-              <Panel title="Not placed in a team">
-                <ul className="text-sm">
-                  {plan.unassigned.map((u) => (
-                    <li key={u.participant.id}>
-                      <span className="font-medium">{u.participant.name}</span> — {u.reason}
-                    </li>
-                  ))}
-                </ul>
+                {uploadMsg && (
+                  <p className="mb-3 rounded-lg bg-accent px-3 py-2 text-sm text-accent-foreground">
+                    {uploadMsg}
+                  </p>
+                )}
+                <p className="mb-3 text-xs text-muted-foreground">
+                  Works with the template above or a Luma guest export. Selection order: organiser
+                  overrides, then confirmed attendance, then registration order.
+                </p>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-sm">
+                    <thead className="text-xs tracking-wide text-muted-foreground uppercase">
+                      <tr className="border-b border-border">
+                        <th className="py-2 pr-3">#</th>
+                        <th className="py-2 pr-3">Name</th>
+                        <th className="py-2 pr-3">Roles</th>
+                        <th className="py-2 pr-3">Level</th>
+                        <th className="py-2 pr-3">Status</th>
+                        <th className="py-2">Override</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {participants.map((p) => {
+                        const accepted = selection.accepted.some((a) => a.id === p.id);
+                        return (
+                          <tr key={p.id} className="border-b border-border/60 align-top">
+                            <td className="py-2 pr-3 text-muted-foreground">{p.order}</td>
+                            <td className="py-2 pr-3">
+                              <div className="font-medium">{p.name}</div>
+                              <div className="text-xs text-muted-foreground">{p.background}</div>
+                            </td>
+                            <td className="py-2 pr-3 text-xs">{roleOf(p.id).join(", ")}</td>
+                            <td className="py-2 pr-3 capitalize">{p.experience}</td>
+                            <td className="py-2 pr-3">
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-xs font-medium ${accepted ? "bg-highlight text-highlight-foreground" : "bg-muted text-muted-foreground"}`}
+                              >
+                                {accepted ? "Accepted" : "Waitlist"}
+                              </span>
+                              <div className="mt-1 max-w-56 text-xs text-muted-foreground">
+                                {selection.reasons[p.id]}
+                              </div>
+                            </td>
+                            <td className="py-2">
+                              <select
+                                aria-label={`Override for ${p.name}`}
+                                className={`${inputCls} py-1`}
+                                value={overrides[p.id] ?? "auto"}
+                                onChange={(e) => {
+                                  const v = e.target.value;
+                                  setOverrides((o) => {
+                                    const next = { ...o };
+                                    if (v === "accept" || v === "waitlist") next[p.id] = v;
+                                    else delete next[p.id];
+                                    return next;
+                                  });
+                                }}
+                              >
+                                <option value="auto">Automatic</option>
+                                <option value="accept">Always accept</option>
+                                <option value="waitlist">Waitlist</option>
+                              </select>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
               </Panel>
             )}
-          </div>
-        )}
 
-        {tab === "eventday" && (
-          <div className="space-y-6">
-            <Panel
-              title="Event day"
-              action={
-                <div className="flex flex-wrap gap-2">
-                  <button onClick={simulate} className={btnPrimary}>
-                    <Shuffle className="h-4 w-4" /> Simulate event day
-                  </button>
-                  <label className={`${btnGhost} cursor-pointer`}>
-                    <Upload className="h-4 w-4" /> Upload attendance
-                    <input
-                      type="file"
-                      accept=".csv"
-                      className="sr-only"
-                      onChange={(e) => {
-                        const f = e.target.files?.[0];
-                        e.target.value = "";
-                        if (f) void onAttendanceUpload(f);
-                      }}
-                    />
-                  </label>
-                  <button
-                    onClick={() =>
-                      download(
-                        "matchathon-demo-attendance.csv",
-                        attendanceToCsv(
-                          selection.accepted,
-                          simulateEventDay(plan.teams, selection.accepted, config.date),
-                        ),
-                      )
-                    }
-                    className={btnGhost}
-                  >
-                    <Download className="h-4 w-4" /> Sample attendance
-                  </button>
-                  <button onClick={resetEventDay} className={btnGhost} disabled={!attendance}>
-                    <RotateCcw className="h-4 w-4" /> Reset
-                  </button>
-                </div>
-              }
-            >
-              {attendanceMsg && (
-                <p className="mb-3 rounded-lg bg-accent px-3 py-2 text-sm text-accent-foreground">
-                  {attendanceMsg}
-                </p>
-              )}
-              {!attendance ? (
-                <p className="text-sm text-muted-foreground">
-                  On the day, upload a check-in export (matched by participant id or email, never by
-                  name), or press <strong>Simulate event day</strong> to see what happens when
-                  people don't show up.
-                </p>
-              ) : (
-                <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
-                  <Stat label="Expected" value={selection.accepted.length} />
-                  <Stat label="Checked in" value={acceptedCheckedIn} />
-                  <Stat
-                    label="Not checked in"
-                    value={selection.accepted.length - acceptedCheckedIn - cancelled}
-                  />
-                  <Stat label="Cancelled" value={cancelled} />
-                  <Stat
-                    label="Attendance"
-                    value={`${Math.round((acceptedCheckedIn / Math.max(1, selection.accepted.length)) * 100)}%`}
-                  />
-                  <Stat
-                    label="Seats free"
-                    value={Math.max(0, config.capacity - acceptedCheckedIn)}
-                  />
-                </div>
-              )}
-            </Panel>
-
-            {attendance && (
-              <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_22rem]">
+            {tab === "network" && (
+              <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_20rem]">
                 <div className="space-y-3">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <div className="flex rounded-lg bg-muted p-1 text-sm">
+                      {(
+                        [
+                          ["communities", "Skill communities"],
+                          ["teams", "Assigned teams"],
+                          ["attendance", "Live attendance"],
+                        ] as const
+                      ).map(([k, label]) => (
+                        <button
+                          key={k}
+                          onClick={() => setMode(k)}
+                          className={`rounded-md px-3 py-1 font-medium ${mode === k ? "bg-card shadow-sm" : "text-muted-foreground"}`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                    <label className="flex items-center gap-2 text-sm text-muted-foreground">
+                      Min. similarity
+                      <input
+                        type="range"
+                        min={0.1}
+                        max={0.8}
+                        step={0.05}
+                        value={threshold}
+                        onChange={(e) => setThreshold(Number(e.target.value))}
+                      />
+                      <span className="w-8 text-foreground tabular-nums">
+                        {threshold.toFixed(2)}
+                      </span>
+                    </label>
+                    <input
+                      className={`${inputCls} max-w-56`}
+                      placeholder="Search name, role or skill"
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                    />
+                  </div>
                   <SkillNetwork
                     network={network}
-                    mode="attendance"
+                    mode={mode}
                     teams={teams}
                     teamColor={teamColor}
                     attendance={attendance}
                     threshold={threshold}
+                    search={search}
+                    selectedId={selectedId}
+                    onSelect={setSelectedId}
                   />
+                  <p className="text-xs text-muted-foreground">
+                    Each dot is a registered participant. Lines join people with similar skills
+                    (Jaccard similarity of roles and reported skills); thicker means more similar.
+                    Colours are skill communities found with the Louvain method. Teams deliberately
+                    mix communities. Scroll to zoom, drag to pan or move people, click for details.
+                  </p>
                 </div>
-                <div className="space-y-4">
-                  <Panel title={issues.length ? `${issues.length} problem(s)` : "Teams are fine"}>
-                    {issues.length ? (
+                <aside className="space-y-4">
+                  {selected ? (
+                    <Panel title={selected.name}>
+                      <dl className="space-y-2 text-sm">
+                        <Info label="Background">{selected.background || "–"}</Info>
+                        <Info label="Skills">
+                          {[...selected.primarySkills, ...selected.secondarySkills].join(", ") ||
+                            "–"}
+                        </Info>
+                        <Info label="Roles">{roleOf(selected.id).join(", ")}</Info>
+                        <Info label="Experience">{selected.experience}</Info>
+                        <Info label="Preferred challenges">
+                          {selected.projectPreferences.join(", ") || "–"}
+                        </Info>
+                        <Info label="Team">
+                          {selectedTeam ? `${selectedTeam.name} · ${selectedTeam.challenge}` : "–"}
+                        </Info>
+                        <Info label="Attendance">
+                          {!attendance
+                            ? "Event day not started"
+                            : attendance[selected.id]?.status === "checked_in"
+                              ? "Checked in"
+                              : attendance[selected.id]?.status === "cancelled"
+                                ? "Cancelled"
+                                : "Not checked in"}
+                        </Info>
+                      </dl>
+                      <button
+                        className={`${btnGhost} mt-4 w-full`}
+                        onClick={() => setSelectedId(null)}
+                      >
+                        Close
+                      </button>
+                    </Panel>
+                  ) : (
+                    <Panel title="Skill communities">
                       <ul className="space-y-1.5 text-sm">
-                        {issues.map((i) => (
-                          <li key={i} className="flex gap-2">
-                            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
-                            {i}
+                        {network.communities.map((c) => (
+                          <li key={c.id} className="flex items-center gap-2">
+                            <span
+                              className="h-2.5 w-2.5 rounded-full"
+                              style={{ background: colorAt(c.id) }}
+                            />
+                            <span className="flex-1">{c.label}</span>
+                            <span className="text-muted-foreground">{c.size}</span>
                           </li>
                         ))}
                       </ul>
-                    ) : (
-                      <p className="text-sm text-muted-foreground">
-                        Every team still meets its size and mandatory skills.
+                      <p className="mt-3 text-xs text-muted-foreground">
+                        Named after each community's most common role. Click a person in the network
+                        for details.
                       </p>
-                    )}
-                    <button
-                      className={`${btnPrimary} mt-4 w-full`}
-                      onClick={reoptimise}
-                      disabled={!!proposal}
-                    >
-                      <RefreshCw className="h-4 w-4" /> Reoptimise teams
-                    </button>
+                    </Panel>
+                  )}
+                  {attendance ? (
+                    <ShortagePanel shortages={shortages} />
+                  ) : (
+                    mode === "attendance" && (
+                      <Panel title="Live attendance">
+                        <p className="text-sm text-muted-foreground">No attendance yet.</p>
+                        <button
+                          className={`${btnPrimary} mt-3 w-full`}
+                          onClick={() => setTab("eventday")}
+                        >
+                          <CalendarCheck className="h-4 w-4" /> Go to event day
+                        </button>
+                      </Panel>
+                    )
+                  )}
+                </aside>
+              </div>
+            )}
+
+            {tab === "teams" && (
+              <div className="space-y-6">
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="mr-auto text-sm text-muted-foreground">
+                    {approved?.basedOn === plan
+                      ? "Showing the reoptimised teams you accepted on event day."
+                      : "Teams are calculated from the accepted participants and each challenge's requirements."}
+                  </p>
+                  <button
+                    onClick={() => download("matchathon-teams.csv", teamsToCsv(teams))}
+                    className={btnGhost}
+                  >
+                    <FileDown className="h-4 w-4" /> Export teams (CSV)
+                  </button>
+                </div>
+                <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
+                  {teams.map((t) => (
+                    <TeamCard
+                      key={t.id}
+                      team={t}
+                      colorIndex={teamColor.get(t.id) ?? 0}
+                      attendance={attendance}
+                    />
+                  ))}
+                </div>
+                <Panel title="Skill coverage matrix">
+                  <CoverageMatrix teams={teams} />
+                </Panel>
+                {plan.unassigned.length > 0 && (
+                  <Panel title="Not placed in a team">
+                    <ul className="text-sm">
+                      {plan.unassigned.map((u) => (
+                        <li key={u.participant.id}>
+                          <span className="font-medium">{u.participant.name}</span> — {u.reason}
+                        </li>
+                      ))}
+                    </ul>
                   </Panel>
-                  <ShortagePanel shortages={shortages} />
-                </div>
-              </div>
-            )}
-
-            {proposal && proposal.from === teams && (
-              <Panel
-                title="Proposed reoptimisation"
-                action={
-                  <div className="flex gap-2">
-                    <button className={btnGhost} onClick={() => setProposal(null)}>
-                      <X className="h-4 w-4" /> Reject
-                    </button>
-                    <button
-                      className={btnPrimary}
-                      onClick={() => {
-                        setApproved({ basedOn: plan, teams: proposal.result.teams });
-                        setProposal(null);
-                      }}
-                    >
-                      <Check className="h-4 w-4" /> Accept new teams
-                    </button>
-                  </div>
-                }
-              >
-                <p className="mb-4 text-sm text-muted-foreground">
-                  Uses checked-in participants only and starts from the current teams. Moving
-                  someone has a cost, so people only move when it fixes something. This is a
-                  heuristic search: a good plan, not a proven optimum. Nothing changes until you
-                  accept.
-                </p>
-                <BeforeAfterStats
-                  before={planStats(proposal.before)}
-                  after={planStats(proposal.result.teams)}
-                  result={proposal.result}
-                  restored={proposal.before.flatMap((b) => {
-                    const a = proposal.result.teams.find((t) => t.id === b.id);
-                    return a
-                      ? b.requirements
-                          .filter(
-                            (r) =>
-                              r.mandatory &&
-                              !r.met &&
-                              a.requirements.find((x) => x.label === r.label)?.met,
-                          )
-                          .map((r) => `${b.name}: ${r.label.toLowerCase()}`)
-                      : [];
-                  })}
-                  remaining={unmetMandatory(proposal.result.teams)}
-                />
-                {proposal.result.infeasible.length > 0 && (
-                  <Infeasible items={proposal.result.infeasible} />
                 )}
-                <div className="mt-6 grid gap-6 lg:grid-cols-2">
-                  <div className="space-y-3">
-                    <SkillNetwork
-                      network={network}
-                      mode="teams"
-                      teams={proposal.before}
-                      teamColor={teamColor}
-                      attendance={attendance}
-                      threshold={threshold}
-                      fadeAbsent
-                      compact
-                    />
-                    <TeamColumns
-                      title="Before (checked-in people only)"
-                      teams={proposal.before}
-                      teamColor={teamColor}
-                      movedIds={new Set()}
-                    />
-                  </div>
-                  <div className="space-y-3">
-                    <SkillNetwork
-                      network={network}
-                      mode="teams"
-                      teams={proposal.result.teams}
-                      teamColor={teamColor}
-                      attendance={attendance}
-                      threshold={threshold}
-                      fadeAbsent
-                      compact
-                      ringIds={new Set(proposal.result.moved.map((m) => m.participant.id))}
-                    />
-                    <TeamColumns
-                      title="Proposed (moved people marked)"
-                      teams={proposal.result.teams}
-                      teamColor={teamColor}
-                      movedIds={new Set(proposal.result.moved.map((m) => m.participant.id))}
-                    />
-                  </div>
-                </div>
-              </Panel>
-            )}
-
-            {attendance && (
-              <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
-                {teams.map((t) => (
-                  <TeamCard
-                    key={t.id}
-                    team={t}
-                    colorIndex={teamColor.get(t.id) ?? 0}
-                    attendance={attendance}
-                  />
-                ))}
               </div>
             )}
-          </div>
+
+            {tab === "eventday" && (
+              <div className="space-y-6">
+                <Panel
+                  title="Event day"
+                  action={
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        onClick={() => void simulate()}
+                        className={btnPrimary}
+                        disabled={!!working}
+                      >
+                        <Shuffle className="h-4 w-4" /> Simulate event day
+                      </button>
+                      <label className={`${btnGhost} cursor-pointer`}>
+                        <Upload className="h-4 w-4" /> Upload attendance
+                        <input
+                          type="file"
+                          accept=".csv"
+                          className="sr-only"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            e.target.value = "";
+                            if (f) void onAttendanceUpload(f);
+                          }}
+                        />
+                      </label>
+                      <button onClick={() => void downloadSampleAttendance()} className={btnGhost}>
+                        <Download className="h-4 w-4" /> Sample attendance
+                      </button>
+                      <button onClick={resetEventDay} className={btnGhost} disabled={!attendance}>
+                        <RotateCcw className="h-4 w-4" /> Reset
+                      </button>
+                    </div>
+                  }
+                >
+                  {attendanceMsg && (
+                    <p className="mb-3 rounded-lg bg-accent px-3 py-2 text-sm text-accent-foreground">
+                      {attendanceMsg}
+                    </p>
+                  )}
+                  {!attendance ? (
+                    <p className="text-sm text-muted-foreground">
+                      On the day, upload a check-in export (matched by participant id or email,
+                      never by name), or press <strong>Simulate event day</strong> to see what
+                      happens when people don't show up.
+                    </p>
+                  ) : (
+                    <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
+                      <Stat label="Expected" value={selection.accepted.length} />
+                      <Stat label="Checked in" value={acceptedCheckedIn} />
+                      <Stat
+                        label="Not checked in"
+                        value={selection.accepted.length - acceptedCheckedIn - cancelled}
+                      />
+                      <Stat label="Cancelled" value={cancelled} />
+                      <Stat
+                        label="Attendance"
+                        value={`${Math.round((acceptedCheckedIn / Math.max(1, selection.accepted.length)) * 100)}%`}
+                      />
+                      <Stat
+                        label="Seats free"
+                        value={Math.max(0, config.capacity - acceptedCheckedIn)}
+                      />
+                    </div>
+                  )}
+                </Panel>
+
+                {attendance && (
+                  <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_22rem]">
+                    <div className="space-y-3">
+                      <SkillNetwork
+                        network={network}
+                        mode="attendance"
+                        teams={teams}
+                        teamColor={teamColor}
+                        attendance={attendance}
+                        threshold={threshold}
+                      />
+                    </div>
+                    <div className="space-y-4">
+                      <Panel
+                        title={issues.length ? `${issues.length} problem(s)` : "Teams are fine"}
+                      >
+                        {issues.length ? (
+                          <ul className="space-y-1.5 text-sm">
+                            {issues.map((i) => (
+                              <li key={i} className="flex gap-2">
+                                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
+                                {i}
+                              </li>
+                            ))}
+                          </ul>
+                        ) : (
+                          <p className="text-sm text-muted-foreground">
+                            Every team still meets its size and mandatory skills.
+                          </p>
+                        )}
+                        <button
+                          className={`${btnPrimary} mt-4 w-full`}
+                          onClick={() => void reoptimise()}
+                          disabled={!!proposal || !!working}
+                        >
+                          <RefreshCw className="h-4 w-4" /> Reoptimise teams
+                        </button>
+                      </Panel>
+                      <ShortagePanel shortages={shortages} />
+                    </div>
+                  </div>
+                )}
+
+                {proposal && proposal.from === teams && (
+                  <Panel
+                    title="Proposed reoptimisation"
+                    action={
+                      <div className="flex gap-2">
+                        <button className={btnGhost} onClick={() => setProposal(null)}>
+                          <X className="h-4 w-4" /> Reject
+                        </button>
+                        <button
+                          className={btnPrimary}
+                          onClick={() => {
+                            setApproved({ basedOn: plan, teams: proposal.result.teams });
+                            setProposal(null);
+                          }}
+                        >
+                          <Check className="h-4 w-4" /> Accept new teams
+                        </button>
+                      </div>
+                    }
+                  >
+                    <p className="mb-4 text-sm text-muted-foreground">
+                      Uses checked-in participants only and starts from the current teams. Moving
+                      someone has a cost, so people only move when it fixes something. This is a
+                      heuristic search: a good plan, not a proven optimum. Nothing changes until you
+                      accept.
+                    </p>
+                    <BeforeAfterStats
+                      before={proposal.beforeStats}
+                      after={proposal.afterStats}
+                      result={proposal.result}
+                      restored={proposal.before.flatMap((b) => {
+                        const a = proposal.result.teams.find((t) => t.id === b.id);
+                        return a
+                          ? b.requirements
+                              .filter(
+                                (r) =>
+                                  r.mandatory &&
+                                  !r.met &&
+                                  a.requirements.find((x) => x.label === r.label)?.met,
+                              )
+                              .map((r) => `${b.name}: ${r.label.toLowerCase()}`)
+                          : [];
+                      })}
+                      remaining={proposal.remaining}
+                    />
+                    {proposal.result.infeasible.length > 0 && (
+                      <Infeasible items={proposal.result.infeasible} />
+                    )}
+                    <div className="mt-6 grid gap-6 lg:grid-cols-2">
+                      <div className="space-y-3">
+                        <SkillNetwork
+                          network={network}
+                          mode="teams"
+                          teams={proposal.before}
+                          teamColor={teamColor}
+                          attendance={attendance}
+                          threshold={threshold}
+                          fadeAbsent
+                          compact
+                        />
+                        <TeamColumns
+                          title="Before (checked-in people only)"
+                          teams={proposal.before}
+                          teamColor={teamColor}
+                          movedIds={new Set()}
+                        />
+                      </div>
+                      <div className="space-y-3">
+                        <SkillNetwork
+                          network={network}
+                          mode="teams"
+                          teams={proposal.result.teams}
+                          teamColor={teamColor}
+                          attendance={attendance}
+                          threshold={threshold}
+                          fadeAbsent
+                          compact
+                          ringIds={new Set(proposal.result.moved.map((m) => m.participant.id))}
+                        />
+                        <TeamColumns
+                          title="Proposed (moved people marked)"
+                          teams={proposal.result.teams}
+                          teamColor={teamColor}
+                          movedIds={new Set(proposal.result.moved.map((m) => m.participant.id))}
+                        />
+                      </div>
+                    </div>
+                  </Panel>
+                )}
+
+                {attendance && (
+                  <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
+                    {teams.map((t) => (
+                      <TeamCard
+                        key={t.id}
+                        team={t}
+                        colorIndex={teamColor.get(t.id) ?? 0}
+                        attendance={attendance}
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </>
         )}
       </main>
     </div>
+  );
+}
+
+function EngineStatus({
+  url,
+  busy,
+  error,
+}: {
+  url: string | null;
+  busy: string | null;
+  error: string | null;
+}) {
+  if (!url) return <span>Engine: n8n is not connected.</span>;
+  if (error)
+    return (
+      <span role="alert" className="font-medium text-destructive">
+        Engine error: {error}
+      </span>
+    );
+  return <span>Engine: n8n{busy ? ` · ${busy}` : " (connected)"}.</span>;
+}
+
+function ConnectN8n() {
+  return (
+    <Panel title="Connect the n8n engine">
+      <div className="space-y-3 text-sm">
+        <p>
+          All participant selection, team matching and event-day reoptimisation runs in n8n. Nothing
+          is calculated in the browser, so the app needs the Matchathon workflow to work.
+        </p>
+        <ol className="list-decimal space-y-1.5 pl-5">
+          <li>
+            In n8n, import <code>n8n/matchathon.workflow.json</code> from this repository and
+            activate it.
+          </li>
+          <li>
+            Copy the Production URL of one of its webhooks and remove the operation at the end, for
+            example <code>https://you.app.n8n.cloud/webhook/matchathon</code>.
+          </li>
+          <li>
+            Put it in <code>.env.local</code> as <code>VITE_N8N_URL=…</code> and restart{" "}
+            <code>npm run dev</code>.
+          </li>
+        </ol>
+        <p className="text-muted-foreground">Details are in n8n/README.md.</p>
+      </div>
+    </Panel>
   );
 }
 
@@ -1101,7 +1236,7 @@ function ChallengeCard({
   );
 }
 
-function ShortagePanel({ shortages }: { shortages: ReturnType<typeof skillShortages> }) {
+function ShortagePanel({ shortages }: { shortages: SkillShortage[] }) {
   return (
     <Panel title="Skills present today">
       <ul className="space-y-1.5 text-sm">

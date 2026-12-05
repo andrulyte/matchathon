@@ -1,8 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Maximize2, Minimize2, RotateCcw } from "lucide-react";
-import type { Attendance } from "@/lib/attendance";
-import type { Team } from "@/lib/matching";
-import type { SkillNetwork as Net } from "@/lib/network";
+import type { Attendance, Team, SkillNetwork as Net } from "@/lib/types";
 import { UNASSIGNED, colorAt } from "./palette";
 
 export type NetworkMode = "communities" | "teams" | "attendance";

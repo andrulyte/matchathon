@@ -3,7 +3,7 @@ import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import type { Json } from "@/integrations/supabase/types";
 import { eventDataSchema, withStoredAttendance } from "./event-model";
-import { refreshTeams, selectParticipants, validateTeams } from "./matching";
+import { refreshTeams, selectParticipants, validateTeams } from "../../n8n/engine/matching";
 
 const json = (value: unknown): NonNullable<Json> =>
   JSON.parse(JSON.stringify(value)) as NonNullable<Json>;

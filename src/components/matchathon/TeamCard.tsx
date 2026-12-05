@@ -1,5 +1,4 @@
-import type { Attendance } from "@/lib/attendance";
-import type { Team } from "@/lib/matching";
+import type { Attendance, Team } from "@/lib/types";
 import { colorAt } from "./palette";
 
 const EXP_LABEL = { beginner: "Beginner", intermediate: "Mid", expert: "Expert" } as const;

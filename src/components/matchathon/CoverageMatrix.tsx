@@ -1,4 +1,4 @@
-import { REQUIREMENT_PRESETS, type Team } from "@/lib/matching";
+import { REQUIREMENT_PRESETS, type Team } from "@/lib/types";
 
 /** Rows: teams. Columns: required or preferred skills. Cells: people with that skill. */
 export function CoverageMatrix({ teams }: { teams: Team[] }) {

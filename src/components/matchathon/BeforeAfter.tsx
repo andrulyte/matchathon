@@ -1,4 +1,4 @@
-import type { PlanStats, ReoptimiseResult, Team } from "@/lib/matching";
+import type { PlanStats, ReoptimiseResult, Team } from "@/lib/types";
 import { colorAt } from "./palette";
 
 function Row({

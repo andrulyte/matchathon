@@ -6,8 +6,8 @@ Matchathon helps hackathon organisers pick participants when registrations
 exceed capacity, see the skills in the room as a network, form balanced teams,
 and repair those teams on the day when people don't show up.
 
-> **Status: local demo.** Everything runs in the browser and is lost on reload.
-> There is no database, login or Luma connection yet. See [ROADMAP.md](ROADMAP.md).
+> **Status: demo.** The matching engine runs in n8n; the app shows the results.
+> Nothing is saved yet: there is no database, login or Luma connection. See [ROADMAP.md](ROADMAP.md).
 
 ## Try the demo
 
@@ -24,23 +24,30 @@ Sample registration and attendance CSVs can be downloaded in the app.
 
 ## How it works
 
-| Part | Where | Method |
-| --- | --- | --- |
-| Participant selection | `src/lib/matching.ts` | Overrides, then confirmed attendance, then registration order. Every decision is explained. |
-| Team optimisation | `src/lib/matching.ts` | Deterministic local search over moves and swaps. Mandatory requirements dominate the objective. Reoptimisation starts from the current teams and charges a cost per moved person. |
-| Skill network | `src/lib/network.ts` | Jaccard similarity of roles and skills, Louvain communities, reproducible force-directed layout. |
-| Attendance | `src/lib/attendance.ts` | CSV import matched by participant id or email, duplicate check-ins ignored, simulated event day. |
-| CSV processing in n8n | `n8n/`, `src/lib/n8n.ts` | Optional. Set `VITE_N8N_IMPORT_URL` to send uploads to the n8n workflow. |
+Every calculation runs in **n8n**. The app sends the event data to the
+Matchathon workflow and shows what comes back. There is no fallback in the
+browser, so the app needs the workflow to be running (see [n8n/README.md](n8n/README.md)).
 
-All logic is plain TypeScript with tests in `src/test/`, so it can move to
-another front end (for example SvelteKit) unchanged.
+| Part | n8n operation | Method |
+| --- | --- | --- |
+| Registration import | `participants` | Template CSV or Luma guest export. Declined guests and duplicates are skipped. |
+| Participant selection | `plan` | Overrides, then confirmed attendance, then registration order. Every decision is explained. |
+| Team optimisation | `plan` | Deterministic local search over moves and swaps. Mandatory requirements dominate the objective. |
+| Skill network | `plan` | Jaccard similarity of roles and skills, Louvain communities, reproducible force-directed layout. |
+| Attendance | `attendance`, `simulate`, `event-day` | CSV import matched by participant id or email, simulated event day, broken teams and skill shortages. |
+| Reoptimisation | `reoptimise` | Starts from the current teams and charges a cost per moved person. |
+
+The engine is TypeScript in `n8n/engine/`, built into the workflow's Code nodes
+with `npm run n8n:build`. Shared types are in `src/lib/types.ts`, and the app's
+n8n client is `src/lib/n8n.ts`.
 
 ## Development
 
 ```sh
 npm i
-npm run dev     # start the app
-npm test        # run the tests
+npm run dev        # start the app (needs VITE_N8N_URL in .env.local)
+npm test           # run the tests (they run the workflow file, no n8n needed)
+npm run n8n:build  # after changing n8n/engine/: rebuild the workflow
 ```
 
 Rules for contributors and AI agents are in [AGENTS.md](AGENTS.md).

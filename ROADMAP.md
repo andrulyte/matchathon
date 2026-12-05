@@ -1,14 +1,15 @@
 # Matchathon roadmap
 
-The first version is a **local demo** of the core event-day story. This file
+The first version is a **demo** of the core event-day story. This file
 lists what the full product specification asks for that is not built yet.
 
-## Built (local demo)
+## Built (demo)
 
-The full demo sequence works with fictional data in the browser:
+All calculations run in n8n (`n8n/matchathon.workflow.json`, built from
+`n8n/engine/`). The full demo sequence works with fictional data:
 
 1. Open the demo event **Stockholm AI — Hack4Good** (60 registrations, 50 seats, 3 challenges).
-2. Upload registrations as CSV (template, Luma guest export, or through n8n when configured).
+2. Upload registrations as CSV (template or Luma guest export).
 3. Classify skills with keyword rules (several roles per person).
 4. Explore the skill-similarity network: Jaccard similarity, Louvain communities and a reproducible force layout. Three views: skill communities, assigned teams, live attendance.
 5. Set venue capacity, team sizes, challenges and per-team requirements (mandatory or preferred).
@@ -98,11 +99,13 @@ Still to do:
 - Landing page with **Host** and **Participant** entry points.
 - Dark mode toggle and a mobile layout pass.
 
-## n8n backend
+## n8n engine
 
-- One request and response contract for all operations: event id, operation type, participants, skills, attendance, constraints, priorities, existing and locked teams in; status, teams, unassigned, waitlist advice, coverage, violations, network, explanations and before/after statistics out.
-- Call n8n from a server function with authentication held as a server-side secret, not from the browser.
-- Keep team optimisation in the app (tested and instant). Use n8n for classification, imports, notifications and Luma.
+- Authenticate the webhooks (Header Auth) and call them from a server function with the secret held server-side, not from the browser.
+- Save results per event in the database once persistence exists, so a reload does not recalculate.
+- AI skill classification as an n8n step before the engine (see Skill classification).
+- Notifications after reoptimisation (Slack or email) as n8n steps.
+- If events grow large, run the plan operation once per change instead of the skill network on every recalculation.
 
 ## Editor session checklist
 
@@ -121,7 +124,8 @@ The task list from the parallel editor session (previously `roadmap.md`):
 
 ## Known limitations of the demo
 
-- Nothing is saved. A reload resets everything.
+- Nothing is saved. A reload resets everything and recalculates in n8n.
+- Without a running n8n workflow the app cannot calculate anything.
 - Skills are classified with keyword rules, so unusual wording can be missed.
 - A Luma guest export has one skill per person and no experience level or preferences, so its network has few communities.
 - The optimiser is a heuristic. It explains what it cannot satisfy but does not prove optimality.

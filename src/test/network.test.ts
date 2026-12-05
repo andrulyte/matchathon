@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildSkillNetwork, jaccard, louvain, skillSet } from "@/lib/network";
+import { buildSkillNetwork, jaccard, louvain, skillSet } from "../../n8n/engine/network";
 import { DEMO_PARTICIPANTS } from "@/lib/demo-data";
 
 describe("skill network", () => {

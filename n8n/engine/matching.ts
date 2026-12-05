@@ -1,65 +1,22 @@
 // Deterministic team-matching engine for Matchathon. Pure functions, no randomness.
-
-export type Experience = "beginner" | "intermediate" | "expert";
-
-export const ROLES = [
-  "Software Engineer",
-  "AI / ML Engineer",
-  "Data Scientist",
-  "UX/UI Designer",
-  "Product Manager",
-  "Project Manager",
-  "Founder",
-  "Researcher",
-  "Marketing / BizDev",
-  "Beginner / Student",
-] as const;
-export type Role = (typeof ROLES)[number];
-
-export interface Participant {
-  id: string;
-  name: string;
-  email: string;
-  background: string;
-  primarySkills: string[];
-  secondarySkills: string[];
-  experience: Experience;
-  preferredRole: string;
-  projectPreferences: string[];
-  hackathons: number;
-  learningGoals: string;
-  preferredTeammates: string[];
-  confirmed: boolean;
-  order: number;
-}
-
-export interface Challenge {
-  name: string;
-  maxTeams: number;
-  description?: string;
-  requirements?: Requirement[];
-}
-
-export interface EventConfig {
-  eventName: string;
-  date: string;
-  capacity: number;
-  minSize: number;
-  maxSize: number;
-  challenges: Challenge[];
-}
-
-/** The four groups every team should ideally cover. */
-export const COVERAGE_GROUPS: { key: string; label: string; roles: Role[] }[] = [
-  { key: "dev", label: "Engineering", roles: ["Software Engineer"] },
-  { key: "ai", label: "AI / Data", roles: ["AI / ML Engineer", "Data Scientist"] },
-  { key: "design", label: "Design", roles: ["UX/UI Designer"] },
-  {
-    key: "product",
-    label: "Product / Leadership",
-    roles: ["Product Manager", "Project Manager", "Founder"],
-  },
-];
+// Runs inside n8n: `npm run n8n:build` copies it into n8n/matchathon.workflow.json.
+import {
+  COVERAGE_GROUPS,
+  type EventConfig,
+  type Experience,
+  type Infeasibility,
+  type MatchResult,
+  type Member,
+  type Move,
+  type Participant,
+  type PlanStats,
+  type ReoptimiseResult,
+  type Requirement,
+  type RequirementStatus,
+  type Role,
+  type SelectionResult,
+  type Team,
+} from "../../src/lib/types";
 
 const KEYWORDS: [Role, string[]][] = [
   [
@@ -139,12 +96,6 @@ const EXP_SCORE: Record<Experience, number> = { beginner: 1, intermediate: 2, ex
 
 // ---------- Selection & waitlist ----------
 
-export interface SelectionResult {
-  accepted: Participant[];
-  waitlist: { participant: Participant; reason: string }[];
-  reasons: Record<string, string>;
-}
-
 /**
  * Picks who gets a seat when registrations exceed capacity.
  * Priority: organiser overrides, then confirmed attendance, then registration order.
@@ -187,63 +138,6 @@ export function selectParticipants(
 }
 
 // ---------- Team formation ----------
-
-/** One requirement on a challenge, e.g. "at least 1 software engineer per team". */
-export interface Requirement {
-  label: string;
-  /** A member with any of these roles counts towards the requirement. */
-  anyOf: Role[];
-  min: number;
-  mandatory: boolean;
-}
-
-export interface RequirementStatus extends Requirement {
-  count: number;
-  met: boolean;
-}
-
-/** Requirement building blocks offered in the challenge editor. */
-export const REQUIREMENT_PRESETS: { label: string; anyOf: Role[] }[] = [
-  { label: "Software engineer", anyOf: ["Software Engineer"] },
-  { label: "AI / data", anyOf: ["AI / ML Engineer", "Data Scientist"] },
-  { label: "Designer", anyOf: ["UX/UI Designer"] },
-  { label: "Product / leadership", anyOf: ["Product Manager", "Project Manager", "Founder"] },
-  { label: "Business / pitching", anyOf: ["Founder", "Marketing / BizDev"] },
-  { label: "Researcher / domain expert", anyOf: ["Researcher"] },
-];
-
-export interface Member {
-  participant: Participant;
-  roles: Role[];
-}
-
-export interface Team {
-  id: string;
-  name: string;
-  challenge: string;
-  members: Member[];
-  coverage: string[];
-  missing: string[];
-  requirements: RequirementStatus[];
-  /** Every mandatory requirement of the challenge is met. */
-  mandatoryMet: boolean;
-  /** Big enough and meets every mandatory requirement. */
-  viable: boolean;
-  explanation: string[];
-}
-
-export interface Infeasibility {
-  message: string;
-  suggestions: string[];
-}
-
-export interface MatchResult {
-  teams: Team[];
-  unassigned: { participant: Participant; reason: string }[];
-  warnings: string[];
-  /** Mandatory requirements that cannot all be met with the people available. */
-  infeasible: Infeasibility[];
-}
 
 const TEAM_NAMES = [
   "Aurora",
@@ -635,17 +529,6 @@ export function evaluateTeams(
   );
 }
 
-export interface Move {
-  participant: Participant;
-  from: string;
-  to: string;
-}
-
-export interface ReoptimiseResult extends MatchResult {
-  moved: Move[];
-  dissolved: string[];
-}
-
 /**
  * Repairs existing teams for the people actually present. Starts from the
  * current assignment and charges a penalty per moved person, so it only moves
@@ -724,17 +607,6 @@ export function reoptimiseTeams(
   };
 }
 
-export interface PlanStats {
-  teams: number;
-  viable: number;
-  incomplete: number;
-  mandatoryMet: number;
-  mandatoryTotal: number;
-  preferredMet: number;
-  preferredTotal: number;
-  assigned: number;
-}
-
 export function planStats(teams: Team[]): PlanStats {
   const live = teams.filter((t) => t.members.length > 0);
   const reqs = live.flatMap((t) => t.requirements);
@@ -759,29 +631,6 @@ export function unmetMandatory(teams: Team[]): string[] {
         .filter((r) => r.mandatory && !r.met)
         .map((r) => `${t.name}: ${r.label.toLowerCase()}`),
     );
-}
-
-export function teamsToCsv(teams: Team[]): string {
-  const q = (s: string | number) => `"${String(s).replace(/"/g, '""')}"`;
-  const rows = [
-    ["team", "challenge", "participant_id", "name", "email", "roles", "experience"].join(","),
-  ];
-  for (const t of teams)
-    for (const m of t.members)
-      rows.push(
-        [
-          t.name,
-          t.challenge,
-          m.participant.id,
-          m.participant.name,
-          m.participant.email,
-          m.roles.join("; "),
-          m.participant.experience,
-        ]
-          .map(q)
-          .join(","),
-      );
-  return rows.join("\n") + "\n";
 }
 
 // ---------- CSV ----------
@@ -895,36 +744,6 @@ export function parseParticipantsCsv(text: string): {
     return true;
   });
   return { participants: unique, errors };
-}
-
-export const CSV_TEMPLATE =
-  "name,email,background,primary_skills,secondary_skills,experience,preferred_role,project_preferences,hackathons,learning_goals,preferred_teammates,confirmed\n" +
-  "Anna Berg,anna@example.com,Backend engineer at a fintech,Python;Node,SQL,expert,Developer,Climate AI;HealthTech,4,Learn LLM agents,Erik Lund,yes\n";
-
-/** Writes participants in the registration CSV format that parseParticipantsCsv reads. */
-export function participantsToCsv(participants: Participant[]): string {
-  const q = (s: string | number) => `"${String(s).replace(/"/g, '""')}"`;
-  const rows = [CSV_TEMPLATE.split("\n")[0]!];
-  for (const p of participants)
-    rows.push(
-      [
-        p.name,
-        p.email,
-        p.background,
-        p.primarySkills.join(";"),
-        p.secondarySkills.join(";"),
-        p.experience,
-        p.preferredRole,
-        p.projectPreferences.join(";"),
-        p.hackathons,
-        p.learningGoals,
-        p.preferredTeammates.join(";"),
-        p.confirmed ? "yes" : "no",
-      ]
-        .map(q)
-        .join(","),
-    );
-  return rows.join("\n") + "\n";
 }
 
 // ---------- Validation (used before saving or publishing) ----------

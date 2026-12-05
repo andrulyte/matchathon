@@ -3,12 +3,12 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   attendanceIssues,
-  attendanceToCsv,
   parseAttendanceCsv,
   simulateEventDay,
   skillShortages,
-} from "@/lib/attendance";
-import { formTeams, parseParticipantsCsv, selectParticipants } from "@/lib/matching";
+} from "../../n8n/engine/attendance";
+import { formTeams, parseParticipantsCsv, selectParticipants } from "../../n8n/engine/matching";
+import { attendanceToCsv } from "@/lib/csv-export";
 import { DEMO_CONFIG, DEMO_PARTICIPANTS } from "@/lib/demo-data";
 
 const people = DEMO_PARTICIPANTS.slice(0, 5);

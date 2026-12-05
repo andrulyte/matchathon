@@ -1,39 +1,15 @@
 // Skill-similarity network: who has similar skills, which skill communities
-// exist, and a reproducible layout. Plain TypeScript with no React imports.
-import { classifyRoles, type Participant, type Role } from "./matching";
-
-export interface NetNode {
-  id: string;
-  participant: Participant;
-  roles: Role[];
-  /** Index into communities. */
-  community: number;
-  /** Sum of similarity weights in the layout graph. */
-  strength: number;
-  x: number;
-  y: number;
-}
-
-export interface NetEdge {
-  source: number;
-  target: number;
-  weight: number;
-}
-
-export interface Community {
-  id: number;
-  label: string;
-  size: number;
-}
-
-export interface SkillNetwork {
-  nodes: NetNode[];
-  /** Every pair with similarity > 0, strongest first. Filter by weight to display. */
-  edges: NetEdge[];
-  communities: Community[];
-  width: number;
-  height: number;
-}
+// exist, and a reproducible layout.
+// Runs inside n8n: `npm run n8n:build` copies it into n8n/matchathon.workflow.json.
+import type {
+  Community,
+  NetEdge,
+  NetNode,
+  Participant,
+  Role,
+  SkillNetwork,
+} from "../../src/lib/types";
+import { classifyRoles } from "./matching";
 
 const norm = (s: string) =>
   s

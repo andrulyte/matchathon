@@ -1,9 +1,9 @@
 // Saved event format: one JSON document per event in the `events` table.
-// Shapes follow src/lib/matching.ts and src/lib/attendance.ts.
+// Shapes follow src/lib/types.ts.
 import { z } from "zod";
-import type { Attendance } from "./attendance";
+import type { Attendance } from "./types";
 import { DEMO_CONFIG, DEMO_PARTICIPANTS } from "./demo-data";
-import { ROLES, type EventConfig, type Participant, type Team } from "./matching";
+import { ROLES, type EventConfig, type Participant, type Team } from "./types";
 
 /** Attendance as the participant portal (SQL) reads it from each participant. */
 export type StoredAttendance = "expected" | "checked-in" | "cancelled";

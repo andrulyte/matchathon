@@ -1,6 +1,6 @@
 // Fictional demo event "Stockholm AI — Hack4Good". All people are invented.
 // Teams are not stored here: the app computes them from this data.
-import type { EventConfig, Experience, Participant, Requirement } from "./matching";
+import type { EventConfig, Experience, Participant, Requirement } from "./types";
 
 const SE: Requirement = {
   label: "Software engineer",

@@ -1,35 +1,16 @@
 // Event-day attendance: import, simulation and the problems it causes for teams.
-// Plain TypeScript with no React imports.
+// Runs inside n8n: `npm run n8n:build` copies it into n8n/matchathon.workflow.json.
 import {
   REQUIREMENT_PRESETS,
-  classifyRoles,
-  evaluateTeams,
-  requirementsOf,
+  type Attendance,
+  type AttendanceImport,
+  type AttendanceStatus,
   type EventConfig,
   type Participant,
+  type SkillShortage,
   type Team,
-} from "./matching";
-
-export type AttendanceStatus = "checked_in" | "cancelled";
-
-export interface AttendanceRecord {
-  status: AttendanceStatus;
-  /** ISO time of check-in, when known. */
-  at?: string;
-}
-
-/** Participant id -> record. People without a record have not checked in yet. */
-export type Attendance = Record<string, AttendanceRecord>;
-
-export interface AttendanceImport {
-  attendance: Attendance;
-  matched: number;
-  /** Rows that matched no registration (by id or email). */
-  unmatched: string[];
-  /** Rows for people already checked in earlier in the file. */
-  duplicates: string[];
-  errors: string[];
-}
+} from "../../src/lib/types";
+import { classifyRoles, evaluateTeams, requirementsOf } from "./matching";
 
 const normEmail = (s: string) => s.trim().toLowerCase();
 
@@ -115,16 +96,6 @@ export function parseAttendanceCsv(text: string, participants: Participant[]): A
   return result;
 }
 
-export function attendanceToCsv(participants: Participant[], attendance: Attendance): string {
-  const q = (s: string) => `"${s.replace(/"/g, '""')}"`;
-  const rows = ["participant_id,email,status,checked_in_at"];
-  for (const p of participants) {
-    const r = attendance[p.id];
-    rows.push([p.id, p.email, r?.status ?? "not_checked_in", r?.at ?? ""].map(q).join(","));
-  }
-  return rows.join("\n") + "\n";
-}
-
 /**
  * A reproducible event day: most accepted people check in, but some teams
  * lose essential people (a team's software engineers, a designer, and enough
@@ -200,14 +171,6 @@ export function attendanceIssues(
     }
   });
   return issues;
-}
-
-export interface SkillShortage {
-  label: string;
-  expected: number;
-  present: number;
-  /** People needed to give every team its mandatory share of this skill. */
-  mandatoryNeed: number;
 }
 
 /** Expected vs present people per skill group, e.g. "Software engineer: 11 expected, 8 present". */

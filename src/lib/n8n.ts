@@ -1,18 +1,27 @@
-// Client for the n8n import workflow in n8n/matchathon-import.workflow.json.
+// Client for the Matchathon engine in n8n (n8n/matchathon.workflow.json).
+// All matching runs in n8n: the app sends a request per operation and checks
+// the answer here before using it. There is no local fallback.
 // Plain TypeScript with no React imports, so a SvelteKit version can use it unchanged.
-import type { Experience, Participant } from "./matching";
+import type {
+  EngineOperation,
+  EngineRequests,
+  EngineResponses,
+  Experience,
+  Participant,
+  ParticipantImport,
+} from "./types";
 
-export interface ParticipantImport {
-  participants: Participant[];
-  errors: string[];
-}
+export type { ParticipantImport };
 
 const EXPERIENCE: Experience[] = ["beginner", "intermediate", "expert"];
 
-/** The n8n webhook URL, or null when CSVs are parsed in the browser instead. */
-export function n8nImportUrl(env: Record<string, unknown> = import.meta.env): string | null {
-  const v = env["VITE_N8N_IMPORT_URL"];
-  return typeof v === "string" && v.trim() ? v.trim() : null;
+/**
+ * The engine's base URL, without the operation, for example
+ * https://you.app.n8n.cloud/webhook/matchathon. Null when not configured.
+ */
+export function n8nEngineUrl(env: Record<string, unknown> = import.meta.env): string | null {
+  const v = env["VITE_N8N_URL"];
+  return typeof v === "string" && v.trim() ? v.trim().replace(/\/+$/, "") : null;
 }
 
 const strings = (v: unknown): string[] =>
@@ -44,7 +53,7 @@ export function toParticipant(v: unknown): Participant | null {
   };
 }
 
-/** Validates the workflow's response; invalid records are dropped and reported. */
+/** Validates a participant import; invalid records are dropped and reported. */
 export function toParticipantImport(v: unknown): ParticipantImport {
   const o = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
   const raw = Array.isArray(o["participants"]) ? o["participants"] : [];
@@ -55,28 +64,104 @@ export function toParticipantImport(v: unknown): ParticipantImport {
   return { participants, errors };
 }
 
-/** Sends a CSV to the n8n workflow and returns the processed participants. */
-export async function processCsvWithN8n(
-  url: string,
-  csv: string,
-  filename: string,
+type Kind = "array" | "object" | "number";
+
+/** Fields each response must have, by dotted path. */
+const SHAPES: Record<Exclude<EngineOperation, "participants">, Record<string, Kind>> = {
+  plan: {
+    roles: "object",
+    "selection.accepted": "array",
+    "selection.waitlist": "array",
+    "selection.reasons": "object",
+    "plan.teams": "array",
+    "plan.unassigned": "array",
+    "plan.warnings": "array",
+    "plan.infeasible": "array",
+    "stats.teams": "number",
+    configIssues: "array",
+    "network.nodes": "array",
+    "network.edges": "array",
+    "network.communities": "array",
+  },
+  attendance: {
+    attendance: "object",
+    matched: "number",
+    unmatched: "array",
+    duplicates: "array",
+    errors: "array",
+  },
+  simulate: { attendance: "object" },
+  "event-day": { issues: "array", shortages: "array", "stats.teams": "number" },
+  reoptimise: {
+    before: "array",
+    "result.teams": "array",
+    "result.moved": "array",
+    "result.dissolved": "array",
+    "result.infeasible": "array",
+    "beforeStats.teams": "number",
+    "afterStats.teams": "number",
+    remaining: "array",
+  },
+};
+
+function kindOf(v: unknown): Kind | null {
+  if (Array.isArray(v)) return "array";
+  if (typeof v === "number") return "number";
+  return v && typeof v === "object" ? "object" : null;
+}
+
+/** Returns the response typed, or throws naming the fields that are wrong. */
+export function checkResponse<O extends EngineOperation>(op: O, v: unknown): EngineResponses[O] {
+  if (op === "participants") return toParticipantImport(v) as EngineResponses[O];
+  const wrong = Object.entries(SHAPES[op as Exclude<O, "participants">]).filter(
+    ([p, kind]) =>
+      kindOf(p.split(".").reduce<unknown>((o, k) => (o as Record<string, unknown>)?.[k], v)) !==
+      kind,
+  );
+  if (wrong.length)
+    throw new Error(
+      `n8n answered "${op}" in an unexpected shape (${wrong.map(([p]) => p).join(", ")}). ` +
+        "Is the workflow up to date?",
+    );
+  return v as EngineResponses[O];
+}
+
+/** Calls one engine operation in n8n. */
+export async function callEngine<O extends EngineOperation>(
+  baseUrl: string,
+  op: O,
+  request: EngineRequests[O],
   fetchFn: typeof fetch = fetch,
-): Promise<ParticipantImport> {
+): Promise<EngineResponses[O]> {
   let res: Response;
   try {
-    res = await fetchFn(url, {
+    res = await fetchFn(`${baseUrl}/${op}`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify({ csv, filename }),
+      body: JSON.stringify(request),
     });
   } catch {
-    throw new Error("Could not reach n8n. Is the workflow active?");
+    throw new Error("Could not reach n8n. Is the Matchathon workflow active?");
   }
   const body: unknown = await res.json().catch(() => null);
-  if (!res.ok) {
-    const msg =
-      body && typeof body === "object" ? str((body as Record<string, unknown>)["message"]) : "";
-    throw new Error(msg ? `n8n: ${msg}` : `n8n answered ${res.status}.`);
-  }
-  return toParticipantImport(body);
+  const message =
+    body && typeof body === "object"
+      ? str((body as Record<string, unknown>)["error"]) ||
+        str((body as Record<string, unknown>)["message"])
+      : "";
+  if (!res.ok) throw new Error(message ? `n8n: ${message}` : `n8n answered ${res.status}.`);
+  if (message && (body as Record<string, unknown>)["error"] !== undefined)
+    throw new Error(`n8n: ${message}`);
+  return checkResponse(op, body);
 }
+
+/** A bound client: engine.call("plan", {...}). */
+export function engineClient(baseUrl: string, fetchFn: typeof fetch = (...a) => fetch(...a)) {
+  return {
+    url: baseUrl,
+    call: <O extends EngineOperation>(op: O, request: EngineRequests[O]) =>
+      callEngine(baseUrl, op, request, fetchFn),
+  };
+}
+
+export type EngineClient = ReturnType<typeof engineClient>;

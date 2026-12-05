@@ -3,17 +3,16 @@ import {
   classifyRoles,
   formTeams,
   parseParticipantsCsv,
-  participantsToCsv,
   planStats,
   reoptimiseTeams,
   selectParticipants,
   teamCount,
   configurationIssues,
   refreshTeams,
-  teamsToCsv,
   unmetMandatory,
   validateTeams,
-} from "@/lib/matching";
+} from "../../n8n/engine/matching";
+import { participantsToCsv, teamsToCsv } from "@/lib/csv-export";
 import { demoEvent, eventDataSchema, withStoredAttendance } from "@/lib/event-model";
 import { DEMO_CONFIG, DEMO_PARTICIPANTS } from "@/lib/demo-data";
 import { DEFAULT_CONFIG, SAMPLE_PARTICIPANTS } from "@/lib/sample-data";
