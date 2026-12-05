@@ -1285,21 +1285,22 @@ function Infeasible({ items }: { items: MatchResult["infeasible"] }) {
 }
 
 function Logo() {
-  // Interconnected nodes: complementary skills joined into a team.
+  // A pizza slice with a flame-like tip: same mark as public/favicon.svg.
   return (
-    <svg viewBox="0 0 36 36" className="h-9 w-9" aria-hidden>
-      <rect width="36" height="36" rx="10" className="fill-primary" />
-      <g stroke="white" strokeOpacity="0.55" strokeWidth="1.4">
-        <line x1="10" y1="12" x2="24" y2="10" />
-        <line x1="10" y1="12" x2="14" y2="25" />
-        <line x1="24" y1="10" x2="26" y2="24" />
-        <line x1="14" y1="25" x2="26" y2="24" />
-        <line x1="10" y1="12" x2="26" y2="24" />
+    <svg viewBox="0 0 64 64" className="h-9 w-9" aria-hidden>
+      <path fill="#FF5A3C" d="M29 4C35 5 45 26 53 49Q32 57 11 49C19 28 25 12 29 4Z" />
+      <path
+        fill="none"
+        stroke="#FFC24B"
+        strokeWidth="9"
+        strokeLinecap="round"
+        d="M12 50Q32 58 52 50"
+      />
+      <g fill="#A3123A">
+        <circle cx="31" cy="21" r="3.5" />
+        <circle cx="25" cy="36" r="4.5" />
+        <circle cx="40" cy="38" r="3.5" />
       </g>
-      <circle cx="10" cy="12" r="3.2" fill="#7fb3ff" />
-      <circle cx="24" cy="10" r="2.6" fill="#ffb27a" />
-      <circle cx="14" cy="25" r="2.6" fill="#7be0b6" />
-      <circle cx="26" cy="24" r="3.2" fill="#f49ac1" />
     </svg>
   );
 }
