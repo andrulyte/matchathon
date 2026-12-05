@@ -1,0 +1,11 @@
+# Matchathon upgrade
+- [ ] Rename the app to Matchathon.
+- [ ] Add secure host access and verified participant access with saved host display names and emailed participant verification.
+- [ ] Save independent events, registrations, configurations and assignments in Cloud.
+- [ ] Add CSV preview/mapping, richer challenges and editable skill classifications.
+- [ ] Add interactive skill network with consistent layout across attendance/team modes.
+- [ ] Add deterministic validated optimisation, locks, manual moves and approval.
+- [ ] Add attendance import/check-in and approval-based reshuffling comparison.
+- [ ] Add participant team view and configurable n8n integration points (external workflows needed).
+- [ ] Add fictional 60-person / 50-seat demonstration and light/dark layouts.
+- [ ] Test rules and verify the saved host workflow.

@@ -1,4 +1,6 @@
-// Deterministic team-matching engine for TeamMatch AI. Pure functions, no randomness.
+import solver, { type Model } from "javascript-lp-solver";
+import Papa from "papaparse";
+// Deterministic team-matching engine for Matchathon. Pure functions, no randomness.
 
 export type Experience = "beginner" | "intermediate" | "expert";
 
@@ -31,16 +33,29 @@ export interface Participant {
   preferredTeammates: string[];
   confirmed: boolean;
   order: number;
+  attendance?: "expected" | "checked-in" | "cancelled";
+  skillRoles?: string[];
+  originalResponses?: Record<string, string>;
 }
 
 export interface Challenge {
   name: string;
   maxTeams: number;
+  minTeams?: number;
+  description?: string;
+  capacity?: number;
+  requiredSkills?: { skill: string; count: number }[];
+  preferredSkills?: string[];
+  backgrounds?: string[];
+  priority?: number;
 }
 
 export interface EventConfig {
   eventName: string;
   date: string;
+  venue?: string;
+  categories?: string[];
+  weights?: Record<string, number>;
   capacity: number;
   minSize: number;
   maxSize: number;
@@ -79,6 +94,7 @@ function matchesKeyword(text: string, kw: string): boolean {
 
 /** A participant can hold several roles; never forced into one. */
 export function classifyRoles(p: Participant): Role[] {
+  if (p.skillRoles) return p.skillRoles as Role[];
   const text = [p.background, p.preferredRole, ...p.primarySkills, ...p.secondarySkills]
     .join(" | ")
     .toLowerCase();
@@ -156,6 +172,8 @@ export interface Team {
   coverage: string[];
   missing: string[];
   explanation: string[];
+  locked?: boolean;
+  lockedParticipants?: string[];
 }
 
 export interface MatchResult {
@@ -174,7 +192,7 @@ export function teamCount(n: number, min: number, max: number): number {
   return Math.floor(n / min);
 }
 
-export function formTeams(accepted: Participant[], config: EventConfig): MatchResult {
+function heuristicTeams(accepted: Participant[], config: EventConfig): MatchResult {
   const warnings: string[] = [];
   const { minSize, maxSize } = config;
   const n = accepted.length;
@@ -342,13 +360,15 @@ function splitCsvLine(line: string): string[] {
 const list = (s: string | undefined) => (s ?? "").split(/[;|]/).map((x) => x.trim()).filter(Boolean);
 
 export function parseParticipantsCsv(text: string): { participants: Participant[]; errors: string[] } {
-  const lines = text.split(/\r?\n/).filter((l) => l.trim());
+  const parsed = Papa.parse<string[]>(text, { skipEmptyLines: "greedy" });
+  const lines = parsed.data.map((row) => row.map((cell) => `"${cell.replaceAll('"', '""')}"`).join(","));
   const errors: string[] = [];
   const header = lines[0];
   if (!header) return { participants: [], errors: ["The file is empty."] };
   const cols = splitCsvLine(header).map((h) => h.toLowerCase().replace(/[^a-z]/g, ""));
   const idx = (...names: string[]) => cols.findIndex((c) => names.includes(c));
   const ix = {
+    id: idx("id", "participantid", "uniqueid"),
     name: idx("name", "fullname"),
     email: idx("email"),
     background: idx("background", "professionalbackground"),
@@ -372,7 +392,7 @@ export function parseParticipantsCsv(text: string): { participants: Participant[
     const expRaw = get(ix.experience).toLowerCase();
     const experience: Experience = /expert|senior|advanced|3/.test(expRaw) ? "expert" : /begin|junior|student|1|none/.test(expRaw) ? "beginner" : "intermediate";
     participants.push({
-      id: `p-${li + 1}`,
+      id: get(ix.id) || `p-${li + 1}`,
       name,
       email: get(ix.email),
       background: get(ix.background),
@@ -386,11 +406,169 @@ export function parseParticipantsCsv(text: string): { participants: Participant[
       preferredTeammates: list(get(ix.mates)),
       confirmed: /^(y|yes|true|1|confirmed)$/i.test(get(ix.confirmed)),
       order: li + 1,
+      attendance: "expected",
+      originalResponses: Object.fromEntries(cols.map((col, i) => [col, get(i)])),
     });
   });
-  return { participants, errors };
+  const ids = new Set<string>();
+  const emails = new Set<string>();
+  const unique = participants.filter((p) => {
+    const email = normalizeEmail(p.email);
+    if (ids.has(p.id) || (email && emails.has(email))) { errors.push(`Duplicate registration: ${p.name}, skipped.`); return false; }
+    ids.add(p.id); if (email) emails.add(email); return true;
+  });
+  return { participants: unique, errors };
 }
 
 export const CSV_TEMPLATE =
   "name,email,background,primary_skills,secondary_skills,experience,preferred_role,project_preferences,hackathons,learning_goals,preferred_teammates,confirmed\n" +
   'Anna Berg,anna@example.com,Backend engineer at a fintech,Python;Node,SQL,expert,Developer,Climate AI;HealthTech,4,Learn LLM agents,Erik Lund,yes\n';
+
+export const normalizeEmail = (email: string) => email.trim().toLowerCase();
+export const DEFAULT_WEIGHTS: Record<string, number> = { coverage: 8, expertise: 5, preferences: 6, teammates: 6, stability: 9 };
+export function skillVector(p: Participant): string[] {
+  return [...new Set([...classifyRoles(p), ...p.primarySkills, ...p.secondarySkills].map((s) => s.trim().toLowerCase()).filter(Boolean))];
+}
+export function skillSimilarity(a: Participant, b: Participant): number {
+  const av = new Set(skillVector(a)); const bv = new Set(skillVector(b));
+  const union = new Set([...av, ...bv]);
+  return union.size ? [...av].filter((s) => bv.has(s)).length / union.size : 0;
+}
+export function configurationIssues(c: EventConfig): string[] {
+  const errors: string[] = [];
+  if (c.capacity < 1 || !Number.isInteger(c.capacity)) errors.push("Venue capacity must be a positive whole number.");
+  if (c.minSize < 1 || c.maxSize < c.minSize) errors.push("Maximum team size must be at least the minimum team size.");
+  if (new Set(c.challenges.map((x) => x.name.trim())).size !== c.challenges.length) errors.push("Challenge names must be unique.");
+  for (const ch of c.challenges) {
+    if (!ch.name.trim()) errors.push("Each challenge needs a name.");
+    if ((ch.minTeams ?? 0) > ch.maxTeams) errors.push(`${ch.name}: minimum teams exceeds maximum teams.`);
+    if ((ch.capacity ?? Infinity) < (ch.minTeams ?? 0) * c.minSize) errors.push(`${ch.name}: participant capacity is too small for its minimum teams.`);
+    for (const req of ch.requiredSkills ?? []) if (req.count > c.maxSize) errors.push(`${ch.name}: ${req.count} ${req.skill} participants cannot fit in a team of ${c.maxSize}.`);
+  }
+  if (c.challenges.reduce((n, ch) => n + (ch.minTeams ?? 0) * c.minSize, 0) > c.capacity) errors.push("Challenge minimum teams exceed venue capacity.");
+  return errors;
+}
+export function validateTeams(teams: Team[], c: EventConfig, allowed: Participant[], previous: Team[] = []): string[] {
+  const errors = configurationIssues(c); const seen = new Set<string>(); const valid = new Set(allowed.map((p) => p.id));
+  if (teams.reduce((n, t) => n + t.members.length, 0) > c.capacity) errors.push("Team assignments exceed venue capacity.");
+  for (const t of teams) {
+    if (t.members.length < c.minSize || t.members.length > c.maxSize) errors.push(`${t.name}: ${t.members.length} members, requires ${c.minSize}–${c.maxSize}.`);
+    const ch = c.challenges.find((x) => x.name === t.challenge);
+    if (c.challenges.length && !ch) errors.push(`${t.name}: unknown challenge.`);
+    for (const m of t.members) {
+      if (seen.has(m.participant.id)) errors.push(`${m.participant.name}: assigned to multiple teams.`);
+      if (!valid.has(m.participant.id)) errors.push(`${m.participant.name}: not eligible for assignment.`);
+      seen.add(m.participant.id);
+    }
+    for (const req of ch?.requiredSkills ?? []) {
+      const count = t.members.filter((m) => classifyRoles(m.participant).includes(req.skill as Role) || skillVector(m.participant).includes(req.skill.toLowerCase())).length;
+      if (count < req.count) errors.push(`${t.name}: missing ${req.count - count} ${req.skill}.`);
+    }
+  }
+  for (const ch of c.challenges) {
+    const ts = teams.filter((t) => t.challenge === ch.name);
+    if (ts.length < (ch.minTeams ?? 0) || ts.length > ch.maxTeams) errors.push(`${ch.name}: team count outside challenge limits.`);
+    if (ts.reduce((n, t) => n + t.members.length, 0) > (ch.capacity ?? Infinity)) errors.push(`${ch.name}: participant capacity exceeded.`);
+  }
+  for (const old of previous) {
+    const current = teams.find((t) => t.id === old.id);
+    if (old.locked && (!current || current.challenge !== old.challenge || old.members.map((m) => m.participant.id).sort().join() !== current.members.map((m) => m.participant.id).sort().join())) errors.push(`${old.name}: locked team changed.`);
+    for (const id of old.lockedParticipants ?? []) if (!current?.members.some((m) => m.participant.id === id)) errors.push(`${old.name}: locked participant moved.`);
+  }
+  return [...new Set(errors)];
+}
+export function refreshTeams(teams: Team[], participants: Participant[], config: EventConfig): Team[] {
+  return teams.map((t, i) => {
+    const members = t.members.map((m) => ({ participant: participants.find((p) => p.id === m.participant.id) ?? m.participant, roles: classifyRoles(participants.find((p) => p.id === m.participant.id) ?? m.participant) }));
+    return { ...t, ...describeTeam({ challenge: t.challenge, members }, i, config.minSize), id: t.id, name: t.name };
+  });
+}
+export function attendanceIssues(teams: Team[], config: EventConfig, participants: Participant[]): string[] {
+  const live = refreshTeams(teams, participants, config).map((t) => ({ ...t, members: t.members.filter((m) => m.participant.attendance === "checked-in") }));
+  return validateTeams(live, config, participants.filter((p) => p.attendance === "checked-in"));
+}
+export function importAttendance(text: string, participants: Participant[]): { participants: Participant[]; errors: string[]; matched: number } {
+  const parsed = Papa.parse<Record<string, string>>(text, { header: true, skipEmptyLines: "greedy", transformHeader: (h) => h.toLowerCase().replace(/[^a-z]/g, "") });
+  const updates = new Map<string, Participant["attendance"]>(); const errors: string[] = [];
+  for (const row of parsed.data) {
+    const id = row['participantid'] || row['id']; const email = normalizeEmail(row['email'] ?? "");
+    const matches = participants.filter((p) => id ? p.id === id : email && normalizeEmail(p.email) === email);
+    const p = matches.length === 1 ? matches[0] : undefined;
+    if (!p) { errors.push(`No unique ID or email match for ${id || email || "attendance row"}.`); continue; }
+    const status = (row['status'] || row['attendance'] || row['checkedin'] || "checked-in").toLowerCase();
+    if (/cancel/.test(status)) updates.set(p.id, "cancelled");
+    else if (/^(checked-in|checkedin|yes|true|1|present)$/.test(status)) updates.set(p.id, "checked-in");
+    else if (/^(expected|no|false|0|absent)$/.test(status)) updates.set(p.id, "expected");
+    else errors.push(`${p.name}: unknown attendance status '${status}'.`);
+  }
+  return { participants: participants.map((p) => ({ ...p, attendance: updates.get(p.id) ?? p.attendance ?? "expected" })), errors, matched: updates.size };
+}
+
+/** MILP assignment: all returned teams satisfy hard constraints; no LLM or random decisions. */
+export function formTeams(input: Participant[], config: EventConfig, previous: Team[] = []): MatchResult {
+  const people = input.slice(0, config.capacity).sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
+  const issues = configurationIssues(config);
+  const lockedMissing = previous.filter((t) => t.locked || t.lockedParticipants?.length).flatMap((t) => t.members.filter((m) => (t.locked || t.lockedParticipants?.includes(m.participant.id)) && !people.some((p) => p.id === m.participant.id)).map((m) => `${t.name}: locked ${m.participant.name} is unavailable. Unlock or change the attendance before reshuffling.`));
+  const fail = (warnings: string[]): MatchResult => ({ teams: [], warnings, unassigned: input.map((participant) => ({ participant, reason: warnings.join(" ") })) });
+  if (issues.length || lockedMissing.length) return fail([...issues, ...lockedMissing]);
+  const base = heuristicTeams(people, config);
+  if (!base.teams.length) return fail(base.warnings);
+  let slots = previous.length ? previous.map((t) => ({ ...t })) : base.teams;
+  const maxK = Math.min(slots.length, teamCount(people.length, config.minSize, config.maxSize));
+  const weights = { ...DEFAULT_WEIGHTS, ...config.weights };
+  for (let k = maxK; k >= 1; k--) {
+    const selected = slots.slice(0, k);
+    if (previous.slice(k).some((t) => t.locked || t.lockedParticipants?.length)) continue;
+    const model: Model = { optimize: 'benefit', opType: 'max', constraints: {}, variables: {}, binaries: {}, tolerance: 0.02 };
+    model.constraints['venue'] = { max: config.capacity };
+    people.forEach((_, pi) => { model.constraints[`p${pi}`] = { max: 1 }; });
+    config.challenges.forEach((ch, ci) => { model.constraints[`cap${ci}`] = { max: ch.capacity ?? config.capacity }; });
+    selected.forEach((t, ti) => {
+      model.constraints[`size${ti}`] = { min: config.minSize, max: config.maxSize };
+      const ch = config.challenges.find((x) => x.name === t.challenge);
+      (ch?.requiredSkills ?? []).forEach((req, ri) => { model.constraints[`req${ti}_${ri}`] = { min: req.count }; });
+      for (const g of COVERAGE_GROUPS) {
+        model.constraints[`cover${ti}_${g.key}`] = { min: 0 };
+        model.variables[`z${ti}_${g.key}`] = { benefit: (weights['coverage'] ?? 8) * 4, [`cover${ti}_${g.key}`]: -1 };
+        if (model.binaries) model.binaries[`z${ti}_${g.key}`] = true;
+      }
+      model.constraints[`expA${ti}`] = { max: 0 }; model.constraints[`expB${ti}`] = { max: 0 };
+      model.variables[`balance${ti}`] = { benefit: -(weights['expertise'] ?? 5), [`expA${ti}`]: -1, [`expB${ti}`]: -1 };
+      people.forEach((p, pi) => {
+        const old = previous.find((o) => o.members.some((m) => m.participant.id === p.id));
+        const lockedHere = t.locked ? t.members.some((m) => m.participant.id === p.id) : false;
+        const lockedElsewhere = old && (old.locked || old.lockedParticipants?.includes(p.id)) && old.id !== t.id;
+        if (lockedElsewhere || (t.locked && !lockedHere)) return;
+        const name = `x${pi}_${ti}`; const pref = p.projectPreferences.indexOf(t.challenge);
+        const coefficients: Record<string, number> = { benefit: 10000 + (old?.id === t.id ? (weights['stability'] ?? 9) * 10 : 0) + (pref >= 0 ? (weights['preferences'] ?? 6) * (3 - Math.min(pref, 2)) : 0) + (ch?.preferredSkills ?? []).filter((s) => skillVector(p).includes(s.toLowerCase())).length * (weights['coverage'] ?? 8), [`p${pi}`]: 1, [`size${ti}`]: 1, venue: 1, [`expA${ti}`]: p.experience === 'expert' ? 1 : p.experience === 'beginner' ? -1 : 0, [`expB${ti}`]: p.experience === 'expert' ? -1 : p.experience === 'beginner' ? 1 : 0 };
+        const ci = config.challenges.findIndex((x) => x.name === t.challenge); if (ci >= 0) coefficients[`cap${ci}`] = 1;
+        const groups = coveredGroups(classifyRoles(p)); for (const g of groups) coefficients[`cover${ti}_${g}`] = 1;
+        (ch?.requiredSkills ?? []).forEach((req, ri) => { coefficients[`req${ti}_${ri}`] = skillVector(p).includes(req.skill.toLowerCase()) ? 1 : 0; });
+        if (lockedHere || (old?.id === t.id && old.lockedParticipants?.includes(p.id))) { model.constraints[`lock${pi}`] = { equal: 1 }; coefficients[`lock${pi}`] = 1; }
+        model.variables[name] = coefficients; if (model.binaries) model.binaries[name] = true;
+      });
+      people.forEach((p, pi) => people.forEach((q, qi) => {
+        if (qi <= pi || !(p.preferredTeammates.includes(q.name) || q.preferredTeammates.includes(p.name)) || !model.variables[`x${pi}_${ti}`] || !model.variables[`x${qi}_${ti}`]) return;
+        const pair = `pair${pi}_${qi}_${ti}`;
+        const ca = `${pair}a`; const cb = `${pair}b`;
+        model.constraints[ca] = { max: 0 }; model.constraints[cb] = { max: 0 };
+        const a = model.variables[`x${pi}_${ti}`]; const b = model.variables[`x${qi}_${ti}`];
+        if (a) a[ca] = -1; if (b) b[cb] = -1;
+        model.variables[pair] = { benefit: (weights['teammates'] ?? 6) * 5, [ca]: 1, [cb]: 1 }; if (model.binaries) model.binaries[pair] = true;
+      }));
+    });
+    const solution = solver.Solve(model);
+    if (!solution.feasible) continue;
+    const teams = selected.map((t, ti) => {
+      const members = people.filter((_, pi) => Number(solution[`x${pi}_${ti}`] ?? 0) > 0.5).map((participant) => ({ participant, roles: classifyRoles(participant) }));
+      return { ...t, ...describeTeam({ challenge: t.challenge, members }, ti, config.minSize), id: t.id, name: t.name };
+    });
+    const errors = validateTeams(teams, config, people, previous);
+    if (errors.length) continue;
+    const used = new Set(teams.flatMap((t) => t.members.map((m) => m.participant.id)));
+    const unassigned = input.filter((p) => !used.has(p.id)).map((participant) => ({ participant, reason: "No feasible seat within the venue, team-size and mandatory skill limits." }));
+    return { teams, unassigned, warnings: unassigned.length ? [`${unassigned.length} eligible participants remain unassigned; no mandatory constraint was relaxed.`] : [] };
+  }
+  const shortage = config.challenges.flatMap((ch) => (ch.requiredSkills ?? []).filter((r) => people.filter((p) => skillVector(p).includes(r.skill.toLowerCase())).length < r.count).map((r) => `${ch.name}: insufficient ${r.skill} participants for ${r.count} required per team.`));
+  return fail([...shortage, 'No feasible assignment meets all mandatory requirements and locks. Review constraints; no fallback has been applied.']);
+}
