@@ -1,0 +1,7 @@
+Full Name,Email,Professional Background,Skills,Secondary Skills,Experience Level,Role,Challenges,Previous Hackathons,Learning Goals,Preferred Teammates,Attendance
+Anna Berg,anna@example.com,"Backend engineer, fintech",Python;Node,SQL,Senior,Developer,Climate AI|HealthTech,4 times,Learn LLM agents,Erik Lund,yes
+Erik Lund,erik@example.com,"ML engineer ""recsys""",PyTorch,,expert,AI Engineer,Climate AI,2,,Anna Berg;Sara Nilsson,TRUE
+,nobody@example.com,,,,,,,,,,yes
+
+Sara Nilsson,sara@example.com,Design student,Figma; Prototyping ,,student,Designer,HealthTech,,,,no
+Omar Haddad,omar@example.com,Data analyst,SQL,,intermediate,Analyst,,x,,,

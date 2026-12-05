@@ -1,0 +1,5 @@
+"guest_id","event_id","event_name","first_name","last_name","full_name","email","ticket_type","skill","approval_status","confirmed_attendance","checked_in","registered_at","approved_at","checked_in_at","company","dietary_restrictions"
+"gst-a1","evt-demo","Demo Builders Night","Tove","Ek","Tove Ek","tove@example.com","General Admission","Software engineer","approved","True","True","2026-11-01T10:00:00+01:00","2026-11-01T12:00:00+01:00","2026-12-05T18:00:00+01:00","Klara AI","None"
+"gst-a2","evt-demo","Demo Builders Night","Rami","Saad","","rami@example.com","VIP Builder","Bizdev","approved","True","False","2026-11-02T10:00:00+01:00","2026-11-02T12:00:00+01:00",,"Independent","Vegan"
+"gst-a3","evt-demo","Demo Builders Night","Ines","Moll","Ines Moll","ines@example.com","Early Bird","Designer","pending_approval","False","False","2026-11-03T10:00:00+01:00",,,"Nordic Labs","None"
+"gst-a4","evt-demo","Demo Builders Night","Bo","Falk","Bo Falk","bo@example.com","General Admission","Product Manager","declined","False","False","2026-11-04T10:00:00+01:00",,,"Svea Systems","None"

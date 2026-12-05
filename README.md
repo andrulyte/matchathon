@@ -1,24 +1,49 @@
-# TeamMatch
+# Matchathon
 
-I'm new to Lovable and want to build my first app, something useful for my work or a business idea. Before you build anything, ask me up to three short questions in one message about what I want to make, who it's for and what it should do first. Then build a simple first version from my answers and explain what you built and how I can change it.
+**Connecting skills. Building better teams.**
 
-This project was built with [Lovable](https://lovable.dev).
+Matchathon helps hackathon organisers pick participants when registrations
+exceed capacity, see the skills in the room as a network, form balanced teams,
+and repair those teams on the day when people don't show up.
 
-## Build with Lovable
+> **Status: local demo.** Everything runs in the browser and is lost on reload.
+> There is no database, login or Luma connection yet. See [ROADMAP.md](ROADMAP.md).
 
-Continue developing this project in the [Lovable editor](https://lovable.dev/projects/6f992361-b7ae-44d9-b60c-087bd6ec20c8).
+## Try the demo
 
-- **Ship faster**: describe what you want to build and Lovable handles the code.
-- **Stay in sync**: every change made in Lovable is committed straight to this repository.
-- **Full ownership**: this code is yours. Push to `main` on GitHub and your changes sync back into Lovable, ready for your next prompt.
+The app opens with the fictional event **Stockholm AI — Hack4Good**:
+60 registrations, 50 seats, teams of 4–5 and three challenges.
+
+1. **Skill network.** Explore skill communities, then switch to *Assigned teams*.
+2. **Teams.** Read the team cards and the skill coverage matrix. Export as CSV.
+3. **Event day.** Press **Simulate event day**. Missing people fade in the
+   network, and broken teams and skill shortages are listed.
+4. Press **Reoptimise teams**, compare before and after, and accept or reject.
+
+Sample registration and attendance CSVs can be downloaded in the app.
+
+## How it works
+
+| Part | Where | Method |
+| --- | --- | --- |
+| Participant selection | `src/lib/matching.ts` | Overrides, then confirmed attendance, then registration order. Every decision is explained. |
+| Team optimisation | `src/lib/matching.ts` | Deterministic local search over moves and swaps. Mandatory requirements dominate the objective. Reoptimisation starts from the current teams and charges a cost per moved person. |
+| Skill network | `src/lib/network.ts` | Jaccard similarity of roles and skills, Louvain communities, reproducible force-directed layout. |
+| Attendance | `src/lib/attendance.ts` | CSV import matched by participant id or email, duplicate check-ins ignored, simulated event day. |
+| CSV processing in n8n | `n8n/`, `src/lib/n8n.ts` | Optional. Set `VITE_N8N_IMPORT_URL` to send uploads to the n8n workflow. |
+
+All logic is plain TypeScript with tests in `src/test/`, so it can move to
+another front end (for example SvelteKit) unchanged.
 
 ## Development
 
-Prefer working locally? You need Node.js and npm — [install with nvm](https://github.com/nvm-sh/nvm#installing-and-updating).
+This project is connected to [Lovable](https://lovable.dev/projects/6f992361-b7ae-44d9-b60c-087bd6ec20c8).
+Changes pushed to `main` sync back to the Lovable editor.
 
 ```sh
-git clone <this-repository-url>
-cd <repository-name>
 npm i
-npm run dev
+npm run dev     # start the app
+npm test        # run the tests
 ```
+
+Rules for contributors and AI agents are in [AGENTS.md](AGENTS.md).

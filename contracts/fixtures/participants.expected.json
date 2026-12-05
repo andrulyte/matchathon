@@ -1,0 +1,95 @@
+{
+  "participants": [
+    {
+      "id": "p-1",
+      "name": "Anna Berg",
+      "email": "anna@example.com",
+      "background": "Backend engineer, fintech",
+      "primarySkills": [
+        "Python",
+        "Node"
+      ],
+      "secondarySkills": [
+        "SQL"
+      ],
+      "experience": "expert",
+      "preferredRole": "Developer",
+      "projectPreferences": [
+        "Climate AI",
+        "HealthTech"
+      ],
+      "hackathons": 4,
+      "learningGoals": "Learn LLM agents",
+      "preferredTeammates": [
+        "Erik Lund"
+      ],
+      "confirmed": true,
+      "order": 1
+    },
+    {
+      "id": "p-2",
+      "name": "Erik Lund",
+      "email": "erik@example.com",
+      "background": "ML engineer \"recsys\"",
+      "primarySkills": [
+        "PyTorch"
+      ],
+      "secondarySkills": [],
+      "experience": "expert",
+      "preferredRole": "AI Engineer",
+      "projectPreferences": [
+        "Climate AI"
+      ],
+      "hackathons": 2,
+      "learningGoals": "",
+      "preferredTeammates": [
+        "Anna Berg",
+        "Sara Nilsson"
+      ],
+      "confirmed": true,
+      "order": 2
+    },
+    {
+      "id": "p-4",
+      "name": "Sara Nilsson",
+      "email": "sara@example.com",
+      "background": "Design student",
+      "primarySkills": [
+        "Figma",
+        "Prototyping"
+      ],
+      "secondarySkills": [],
+      "experience": "beginner",
+      "preferredRole": "Designer",
+      "projectPreferences": [
+        "HealthTech"
+      ],
+      "hackathons": 0,
+      "learningGoals": "",
+      "preferredTeammates": [],
+      "confirmed": false,
+      "order": 4
+    },
+    {
+      "id": "p-5",
+      "name": "Omar Haddad",
+      "email": "omar@example.com",
+      "background": "Data analyst",
+      "primarySkills": [
+        "SQL"
+      ],
+      "secondarySkills": [],
+      "experience": "intermediate",
+      "preferredRole": "Analyst",
+      "projectPreferences": [],
+      "hackathons": 0,
+      "learningGoals": "",
+      "preferredTeammates": [],
+      "confirmed": false,
+      "order": 5
+    }
+  ],
+  "errors": [
+    "Row 4: no name, skipped."
+  ]
+}
