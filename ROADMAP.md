@@ -18,11 +18,11 @@ The full demo sequence works with fictional data in the browser:
 9. Missing people fade in the network. Broken teams and skill shortages are listed.
 10. **Reoptimise teams** using checked-in people only, with a penalty for every move, then compare before and after and accept or reject.
 
-## Next: persistence and accounts (through Lovable)
+## Next: persistence and accounts
 
-Set these up in Lovable, not by hand (see AGENTS.md).
+Database schema changes follow the rules in AGENTS.md.
 
-Already built in the Lovable session, not yet used by the UI:
+Already built in the parallel editor session, not yet used by the UI:
 
 - `events` table (one JSON document per event, owner-only row-level security), host `profiles`, and the `participant_self` function that shows a verified participant their published team.
 - Server functions in `src/lib/events.functions.ts`: `listEvents`, `saveEvent` (validates teams before publishing) and `callAutomation` (n8n Cloud webhooks with a shared secret).
@@ -101,12 +101,12 @@ Still to do:
 ## n8n backend
 
 - One request and response contract for all operations: event id, operation type, participants, skills, attendance, constraints, priorities, existing and locked teams in; status, teams, unassigned, waitlist advice, coverage, violations, network, explanations and before/after statistics out.
-- Call n8n from a server function with authentication held as a Lovable secret, not from the browser.
+- Call n8n from a server function with authentication held as a server-side secret, not from the browser.
 - Keep team optimisation in the app (tested and instant). Use n8n for classification, imports, notifications and Luma.
 
-## Lovable session checklist
+## Editor session checklist
 
-The task list from the parallel Lovable session (previously `roadmap.md`):
+The task list from the parallel editor session (previously `roadmap.md`):
 
 - [x] Rename the app to Matchathon.
 - [ ] Secure host access and verified participant access (database and server side done, screens missing).

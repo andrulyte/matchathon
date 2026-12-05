@@ -83,12 +83,11 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { name: "viewport", content: "width=device-width, initial-scale=1" },
       { title: "Matchathon" },
       { name: "description", content: "Connecting skills. Building better teams. Hackathon participant selection, skill networks and adaptive team matching." },
-      { name: "author", content: "Lovable" },
+      { name: "author", content: "Ieva Andrulyte, SmilingSweetSwede" },
       { property: "og:title", content: "Matchathon" },
       { property: "og:description", content: "Connecting skills. Building better teams. Hackathon participant selection, skill networks and adaptive team matching." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
-      { name: "twitter:site", content: "@Lovable" },
     ],
     links: [
       {

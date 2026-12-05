@@ -159,7 +159,7 @@ describe("constraint-based teams (demo event)", () => {
   });
 });
 
-// Checks carried over from the Lovable session (validation, event model, demo size).
+// Checks carried over from the parallel editor session (validation, event model, demo size).
 describe("validation and saved events", () => {
   it("demo has 60 registrations and accepts exactly 50 with ten waitlisted", () => {
     const s = selectParticipants(DEMO_PARTICIPANTS, 50);

@@ -1,6 +1,6 @@
 # n8n workflows
 
-Matchathon hands CSV processing to n8n. Lovable does not run n8n. Use your own
+Matchathon hands CSV processing to n8n. The app does not run n8n itself. Use your own
 n8n instance, either self-hosted or n8n Cloud.
 
 ## matchathon-import.workflow.json
@@ -16,11 +16,11 @@ n8n instance, either self-hosted or n8n Cloud.
 
 1. In n8n, go to **Workflows → Import from File** and choose `matchathon-import.workflow.json`.
 2. Open **Receive CSV → Options → Allowed Origins (CORS)** and enter the app's
-   origins, for example `http://localhost:8080` and your Lovable preview and
+   origins, for example `http://localhost:8080` and your preview and
    published URLs.
 3. Activate the workflow and copy the **Production URL** from the Webhook node.
 4. Give the app that URL as `VITE_N8N_IMPORT_URL`, locally in `.env.local` or
-   in Lovable's environment settings. Uploaded CSVs then go to n8n. Without the
+   in the hosting environment's settings. Uploaded CSVs then go to n8n. Without the
    variable, the app parses CSVs in the browser as before.
 
 ### Change the processing
@@ -42,5 +42,5 @@ The webhook URL ends up in browser code, so anyone using the app can see it.
 CORS only stops other websites from calling it from a browser. It does not stop
 other callers. For real participant data, either:
 - add **Header Auth** to the Webhook node and call it from a server function
-  that holds the header value as a Lovable secret, or
+  that holds the header value as a server-side secret, or
 - keep n8n on a private network.

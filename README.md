@@ -37,9 +37,6 @@ another front end (for example SvelteKit) unchanged.
 
 ## Development
 
-This project is connected to [Lovable](https://lovable.dev/projects/6f992361-b7ae-44d9-b60c-087bd6ec20c8).
-Changes pushed to `main` sync back to the Lovable editor.
-
 ```sh
 npm i
 npm run dev     # start the app
@@ -47,3 +44,12 @@ npm test        # run the tests
 ```
 
 Rules for contributors and AI agents are in [AGENTS.md](AGENTS.md).
+
+## Contributors
+
+- Ieva Andrulyte ([@andrulyte](https://github.com/andrulyte))
+- SmilingSweetSwede ([@SmilingSweetSwede](https://github.com/SmilingSweetSwede))
+
+## License
+
+MIT. See [LICENSE](LICENSE).
