@@ -86,12 +86,12 @@ describe("engine operations in n8n", () => {
     const want = JSON.parse(read("contracts/fixtures/luma.expected.json"));
     expect(runOperation("participants", { csv: luma })).toEqual(want);
     const { participants, errors } = parseParticipantsCsv(luma);
-    expect(participants.map((p) => p.name)).toEqual(["Tove Ek", "Rami Saad", "Ines Moll"]);
-    expect(participants.map((p) => p.confirmed)).toEqual([true, true, false]);
+    expect(participants.map((p) => p.name)).toEqual(["Tove Ek", "Rami Saad"]);
+    expect(participants.map((p) => p.confirmed)).toEqual([true, true]);
     expect(classifyRoles(participants[1]!)).toContain("Marketing / BizDev");
     // The company column ("Klara AI") must not make someone an AI engineer.
     expect(classifyRoles(participants[0]!)).toEqual(["Software Engineer"]);
-    expect(errors).toEqual(["Row 5: Bo Falk was declined, skipped."]);
+    expect(errors).toEqual(["Row 4: Ines Moll is awaiting approval, skipped.", "Row 5: Bo Falk was declined, skipped."]);
   });
 
   it("participants: reports an empty upload", () => {

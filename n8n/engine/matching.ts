@@ -83,7 +83,7 @@ export function classifyRoles(p: Participant): Role[] {
     if (kws.some((kw) => matchesKeyword(text, kw))) roles.push(role);
   }
   if (p.experience === "beginner" || /student/.test(text)) roles.push("Beginner / Student");
-  return roles.length ? roles : ["Beginner / Student"];
+  return roles;
 }
 
 export function coveredGroups(roles: Role[]): Set<string> {
@@ -674,7 +674,7 @@ export function parseParticipantsCsv(text: string): {
   const cols = splitCsvLine(header).map((h) => h.toLowerCase().replace(/[^a-z]/g, ""));
   const idx = (...names: string[]) => cols.findIndex((c) => names.includes(c));
   const ix = {
-    id: idx("id", "participantid", "uniqueid"),
+    id: idx("id", "participantid", "uniqueid", "guestid"),
     name: idx("name", "fullname"),
     first: idx("firstname"),
     last: idx("lastname"),
@@ -705,6 +705,10 @@ export function parseParticipantsCsv(text: string): {
     // Registration platforms (e.g. Luma) export declined guests too; they never get a seat.
     if (/^(declined|rejected)$/i.test(get(ix.approval))) {
       errors.push(`Row ${li + 2}: ${name} was declined, skipped.`);
+      return;
+    }
+    if (/^(pending|pending_approval|waitlist|waitlisted)$/i.test(get(ix.approval).trim())) {
+      errors.push(`Row ${li + 2}: ${name} is awaiting approval, skipped.`);
       return;
     }
     const expRaw = get(ix.experience).toLowerCase();
