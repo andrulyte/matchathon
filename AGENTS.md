@@ -28,3 +28,6 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## Project rules
+- Matching logic lives in pure functions in src/lib/matching.ts with tests in src/test/matching.test.ts — keeps team assignment deterministic and testable.
