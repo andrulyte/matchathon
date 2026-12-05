@@ -22,6 +22,14 @@ The full demo sequence works with fictional data in the browser:
 
 Set these up in Lovable, not by hand (see AGENTS.md).
 
+Already built in the Lovable session, not yet used by the UI:
+
+- `events` table (one JSON document per event, owner-only row-level security), host `profiles`, and the `participant_self` function that shows a verified participant their published team.
+- Server functions in `src/lib/events.functions.ts`: `listEvents`, `saveEvent` (validates teams before publishing) and `callAutomation` (n8n Cloud webhooks with a shared secret).
+- Saved format and schema in `src/lib/event-model.ts`.
+
+Still to do:
+
 - Supabase tables: users, organisations, events, participants, skills, participant skills, challenges, challenge requirements, registrations, attendance records, teams, team members, matching configurations, optimisation runs, published assignments, integration settings. Every event-related row carries an event id.
 - Email and password login for hosts. Row-level security. Several organisers per event with roles.
 - **My Events** dashboard: create, edit, duplicate, archive and delete events, and reuse old configurations.
@@ -95,6 +103,21 @@ Set these up in Lovable, not by hand (see AGENTS.md).
 - One request and response contract for all operations: event id, operation type, participants, skills, attendance, constraints, priorities, existing and locked teams in; status, teams, unassigned, waitlist advice, coverage, violations, network, explanations and before/after statistics out.
 - Call n8n from a server function with authentication held as a Lovable secret, not from the browser.
 - Keep team optimisation in the app (tested and instant). Use n8n for classification, imports, notifications and Luma.
+
+## Lovable session checklist
+
+The task list from the parallel Lovable session (previously `roadmap.md`):
+
+- [x] Rename the app to Matchathon.
+- [ ] Secure host access and verified participant access (database and server side done, screens missing).
+- [ ] Save independent events, registrations, configurations and assignments in Cloud (server side done, screens missing).
+- [ ] CSV preview and mapping, editable skill classifications. (Richer challenges with requirements: done.)
+- [x] Interactive skill network with a consistent layout across attendance and team views.
+- [ ] Deterministic validated optimisation, locks, manual moves and approval. (Optimisation, validation and approval: done. Locks and manual moves: not yet.)
+- [x] Attendance import and approval-based reshuffling with comparison. (Manual check-in: not yet.)
+- [ ] Participant team view and configurable n8n integration points (server side done, screens missing).
+- [x] Fictional 60-person, 50-seat demonstration. (Dark mode toggle: not yet.)
+- [ ] Verify the saved host workflow end to end.
 
 ## Known limitations of the demo
 

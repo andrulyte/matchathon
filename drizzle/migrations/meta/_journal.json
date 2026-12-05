@@ -1,0 +1,20 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1796469526292,
+      "tag": "0000_matchathon_events_and_access",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796469630241,
+      "tag": "0001_host_profiles_and_verified_participant_view",
+      "breakpoints": true
+    }
+  ]
+}

@@ -8,9 +8,13 @@ import {
   reoptimiseTeams,
   selectParticipants,
   teamCount,
+  configurationIssues,
+  refreshTeams,
   teamsToCsv,
   unmetMandatory,
+  validateTeams,
 } from "@/lib/matching";
+import { demoEvent, eventDataSchema, withStoredAttendance } from "@/lib/event-model";
 import { DEMO_CONFIG, DEMO_PARTICIPANTS } from "@/lib/demo-data";
 import { DEFAULT_CONFIG, SAMPLE_PARTICIPANTS } from "@/lib/sample-data";
 
@@ -27,7 +31,8 @@ describe("team matching", () => {
   });
 
   it("explains every waitlist decision and honours organiser overrides", () => {
-    const last = SAMPLE_PARTICIPANTS.at(-1)!;
+    const last = SAMPLE_PARTICIPANTS.at(-1);
+    if (!last) throw new Error("Missing fixture");
     const r = selectParticipants(SAMPLE_PARTICIPANTS, 20, { [last.id]: "accept" });
     expect(r.accepted.map((p) => p.id)).toContain(last.id);
     expect(r.waitlist.every((w) => w.reason.length > 0)).toBe(true);
@@ -56,7 +61,8 @@ describe("team matching", () => {
   });
 
   it("gives people with several skills several roles", () => {
-    const anna = SAMPLE_PARTICIPANTS[0]!;
+    const anna = SAMPLE_PARTICIPANTS[0];
+    if (!anna) throw new Error("Missing fixture");
     expect(classifyRoles(anna)).toContain("Software Engineer");
     expect(classifyRoles({ ...anna, primarySkills: ["Python", "Figma"] })).toEqual(
       expect.arrayContaining(["Software Engineer", "UX/UI Designer"]),
@@ -150,5 +156,73 @@ describe("constraint-based teams (demo event)", () => {
     expect(parsed.participants.map(({ id: _id, ...p }) => p)).toEqual(
       DEMO_PARTICIPANTS.map(({ id: _id, ...p }) => p),
     );
+  });
+});
+
+// Checks carried over from the Lovable session (validation, event model, demo size).
+describe("validation and saved events", () => {
+  it("demo has 60 registrations and accepts exactly 50 with ten waitlisted", () => {
+    const s = selectParticipants(DEMO_PARTICIPANTS, 50);
+    expect(s.accepted).toHaveLength(50);
+    expect(s.waitlist).toHaveLength(10);
+  });
+
+  it("validateTeams accepts the generated demo teams", () => {
+    const p = selectParticipants(DEMO_PARTICIPANTS, 50).accepted;
+    const r = formTeams(p, DEMO_CONFIG);
+    expect(r.teams).toHaveLength(10);
+    expect(validateTeams(r.teams, DEMO_CONFIG, p)).toEqual([]);
+  });
+
+  it("validateTeams reports broken hard constraints", () => {
+    const p = selectParticipants(DEMO_PARTICIPANTS, 50).accepted;
+    const [a, b] = formTeams(p, DEMO_CONFIG).teams;
+    const other = a!.members.find((m) => !m.roles.includes("Software Engineer"))!;
+    const dup = { ...b!, members: [...b!.members, other] };
+    const noEngineer = {
+      ...a!,
+      members: a!.members.filter((m) => !m.roles.includes("Software Engineer")),
+    };
+    const errors = validateTeams(
+      [noEngineer, dup],
+      DEMO_CONFIG,
+      p.filter((x) => x.id !== other.participant.id),
+    );
+    expect(errors.join(" ")).toMatch(/assigned to multiple teams/);
+    expect(errors.join(" ")).toMatch(/missing 1 software engineer/);
+    expect(errors.join(" ")).toMatch(/not eligible/);
+  });
+
+  it("flags contradictory settings", () => {
+    const c = { ...DEMO_CONFIG, minSize: 6, maxSize: 4 };
+    expect(configurationIssues(c).join(" ")).toMatch(/at least the minimum/);
+  });
+
+  it("refreshTeams re-describes saved teams with current data", () => {
+    const p = selectParticipants(DEMO_PARTICIPANTS, 50).accepted;
+    const teams = formTeams(p, DEMO_CONFIG).teams;
+    expect(refreshTeams(teams, DEMO_PARTICIPANTS, DEMO_CONFIG).map((t) => t.viable)).toEqual(
+      teams.map((t) => t.viable),
+    );
+  });
+
+  it("saved event data round-trips through the schema", () => {
+    const p = selectParticipants(DEMO_PARTICIPANTS, 50).accepted;
+    const data = { ...demoEvent(), teams: formTeams(p, DEMO_CONFIG).teams };
+    const parsed = eventDataSchema.parse(JSON.parse(JSON.stringify(data)));
+    expect(parsed.teams).toHaveLength(10);
+    const stored = withStoredAttendance({
+      ...parsed,
+      attendance: { [p[0]!.id]: { status: "checked_in" } },
+    });
+    expect(stored.participants.find((x) => x.id === p[0]!.id)?.attendance).toBe("checked-in");
+    expect(stored.participants.find((x) => x.id === p[1]!.id)?.attendance).toBe("expected");
+  });
+
+  it("reads a participant id column and skips duplicate registrations", () => {
+    const csv = "id,name,email\nr-7,Ada,ada@example.com\nr-8,Ada Again,ADA@example.com";
+    const r = parseParticipantsCsv(csv);
+    expect(r.participants.map((x) => x.id)).toEqual(["r-7"]);
+    expect(r.errors).toEqual(["Duplicate registration: Ada Again, skipped."]);
   });
 });

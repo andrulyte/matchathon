@@ -90,6 +90,7 @@
     }
   ],
   "errors": [
-    "Row 4: no name, skipped."
+    "Row 4: no name, skipped.",
+    "Duplicate registration: Anna Berg (again), skipped."
   ]
 }

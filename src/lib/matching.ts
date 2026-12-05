@@ -825,6 +825,7 @@ export function parseParticipantsCsv(text: string): {
   const cols = splitCsvLine(header).map((h) => h.toLowerCase().replace(/[^a-z]/g, ""));
   const idx = (...names: string[]) => cols.findIndex((c) => names.includes(c));
   const ix = {
+    id: idx("id", "participantid", "uniqueid"),
     name: idx("name", "fullname"),
     first: idx("firstname"),
     last: idx("lastname"),
@@ -864,7 +865,7 @@ export function parseParticipantsCsv(text: string): {
         ? "beginner"
         : "intermediate";
     participants.push({
-      id: `p-${li + 1}`,
+      id: get(ix.id) || `p-${li + 1}`,
       name,
       email: get(ix.email),
       background: get(ix.background),
@@ -880,7 +881,20 @@ export function parseParticipantsCsv(text: string): {
       order: li + 1,
     });
   });
-  return { participants, errors };
+  // Registration platforms can export the same person twice: keep the first.
+  const ids = new Set<string>();
+  const emails = new Set<string>();
+  const unique = participants.filter((p) => {
+    const email = p.email.trim().toLowerCase();
+    if (ids.has(p.id) || (email && emails.has(email))) {
+      errors.push(`Duplicate registration: ${p.name}, skipped.`);
+      return false;
+    }
+    ids.add(p.id);
+    if (email) emails.add(email);
+    return true;
+  });
+  return { participants: unique, errors };
 }
 
 export const CSV_TEMPLATE =
@@ -911,4 +925,85 @@ export function participantsToCsv(participants: Participant[]): string {
         .join(","),
     );
   return rows.join("\n") + "\n";
+}
+
+// ---------- Validation (used before saving or publishing) ----------
+
+export const normalizeEmail = (email: string) => email.trim().toLowerCase();
+
+/** Settings that make matching impossible or contradictory. */
+export function configurationIssues(c: EventConfig): string[] {
+  const errors: string[] = [];
+  if (c.capacity < 1 || !Number.isInteger(c.capacity))
+    errors.push("Venue capacity must be a positive whole number.");
+  if (c.minSize < 1 || c.maxSize < c.minSize)
+    errors.push("Maximum team size must be at least the minimum team size.");
+  if (new Set(c.challenges.map((x) => x.name.trim())).size !== c.challenges.length)
+    errors.push("Challenge names must be unique.");
+  for (const ch of c.challenges) {
+    if (!ch.name.trim()) errors.push("Each challenge needs a name.");
+    for (const r of ch.requirements ?? [])
+      if (r.mandatory && r.min > c.maxSize)
+        errors.push(
+          `${ch.name}: ${r.min} × ${r.label.toLowerCase()} cannot fit in a team of ${c.maxSize}.`,
+        );
+  }
+  return errors;
+}
+
+/** Hard-constraint check for a set of teams; empty when everything holds. */
+export function validateTeams(teams: Team[], c: EventConfig, allowed: Participant[]): string[] {
+  const errors = configurationIssues(c);
+  const seen = new Set<string>();
+  const eligible = new Set(allowed.map((p) => p.id));
+  if (teams.reduce((n, t) => n + t.members.length, 0) > c.capacity)
+    errors.push("Team assignments exceed venue capacity.");
+  for (const t of teams) {
+    if (t.members.length < c.minSize || t.members.length > c.maxSize)
+      errors.push(`${t.name}: ${t.members.length} members, requires ${c.minSize}–${c.maxSize}.`);
+    if (c.challenges.length && !c.challenges.some((x) => x.name === t.challenge))
+      errors.push(`${t.name}: unknown challenge.`);
+    for (const m of t.members) {
+      if (seen.has(m.participant.id))
+        errors.push(`${m.participant.name}: assigned to multiple teams.`);
+      if (!eligible.has(m.participant.id))
+        errors.push(`${m.participant.name}: not eligible for assignment.`);
+      seen.add(m.participant.id);
+    }
+    for (const r of requirementsOf(c, t.challenge)) {
+      if (!r.mandatory) continue;
+      const count = t.members.filter((m) =>
+        hasAny({ participant: m.participant, roles: classifyRoles(m.participant) }, r.anyOf),
+      ).length;
+      if (count < r.min)
+        errors.push(`${t.name}: missing ${r.min - count} ${r.label.toLowerCase()}.`);
+    }
+  }
+  for (const ch of c.challenges)
+    if (teams.filter((t) => t.challenge === ch.name).length > ch.maxTeams)
+      errors.push(`${ch.name}: more teams than allowed.`);
+  return [...new Set(errors)];
+}
+
+/** Re-describes saved teams with the current participant records and settings. */
+export function refreshTeams(
+  teams: Team[],
+  participants: Participant[],
+  config: EventConfig,
+): Team[] {
+  const byId = new Map(participants.map((p) => [p.id, p]));
+  return teams.map((t) =>
+    describeTeam(
+      {
+        id: t.id,
+        name: t.name,
+        challenge: t.challenge,
+        members: t.members.map((m) => {
+          const p = byId.get(m.participant.id) ?? m.participant;
+          return { participant: p, roles: classifyRoles(p) };
+        }),
+      },
+      config,
+    ),
+  );
 }
